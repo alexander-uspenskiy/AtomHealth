@@ -193,6 +193,31 @@ def test_same_photo_again_reopens_its_meal_instead_of_logging_it_twice(analyzed)
     assert food.meal_photo_count(appmod.db, appmod.db.execute("SELECT id FROM meals").fetchone()[0]) == 1
 
 
+def test_same_photo_again_leaves_one_live_card_for_the_meal(analyzed):
+    """The phone resent a photo it saw no answer to: two cards for one meal used to coexist, and a Discard on either
+    discarded the single meal while the other card kept its buttons."""
+    async def go():
+        bot, _ = make_bot()
+        await bot.handle_update(photo_msg(fid="same"))
+        bot.sessions.clear()
+        await bot.handle_update(photo_msg(fid="same"))
+        mid = appmod.db.execute("SELECT id FROM meals").fetchone()[0]
+        edits = bot.api.of("editMessageText")
+        first, second = edits[0]["message_id"], [e for e in edits if e["message_id"] != edits[0]["message_id"]][-1]["message_id"]
+        cq = {"id": "c1", "from": {"id": 42}, "data": f"del:{mid}", "message": {"chat": {"id": 42}, "message_id": second}}
+        before = len(bot.api.of("editMessageText"))
+        await bot.handle_update({"update_id": 9, "callback_query": cq})
+        return bot, first, second, before
+    bot, first, second, before = run(go())
+    by_msg = {}
+    for e in bot.api.of("editMessageText"):
+        by_msg[e["message_id"]] = e
+    assert meal_count() == 1
+    assert "shown in the message below" in by_msg[first]["text"] and by_msg[first]["reply_markup"]["inline_keyboard"] == []
+    assert "Discarded" in by_msg[second]["text"]
+    assert all(e["message_id"] == second for e in bot.api.of("editMessageText")[before:])  # the retired card is left alone
+
+
 def test_expired_session_starts_new_meal(analyzed):
     async def go():
         bot, _ = make_bot()

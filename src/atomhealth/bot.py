@@ -142,6 +142,7 @@ class TelegramBot:
         self.last_update = 0
         self.contacts = {}      # unauthorised people who wrote to the bot: id -> {name, username, ts}
         self.sessions = {}      # chat_id -> {meal_id, msg_id, last}
+        self._cards = {}        # meal_id -> [(chat_id, msg_id)]: the live cards that show this meal (newest last)
         self._tasks, self._albums, self._locks = set(), {}, {}
         self._main = self._sweeper = None
 
@@ -280,9 +281,35 @@ class TelegramBot:
                 raise
 
     async def _refresh_meal_message(self, chat_id, msg_id, meal_id):
+        """Draw the meal on its card. Every other live card of the same meal is redrawn too, so a Save/Discard on one
+        card never leaves a stale card with working-looking buttons behind."""
         text, kb = self._render_meal_row(meal_id)
-        if text:
-            await self._edit(chat_id, msg_id, text, kb)
+        if not text:
+            return
+        cards = self._cards.setdefault(meal_id, [])
+        if (chat_id, msg_id) not in cards:
+            cards.append((chat_id, msg_id))
+        while len(self._cards) > 50:                    # bounded: only recent meals can be changed anyway
+            self._cards.pop(next(iter(self._cards)))
+        for cid, mid in list(cards):
+            try:
+                await self._edit(cid, mid, text, kb)
+            except TelegramError:
+                if (cid, mid) != (chat_id, msg_id):
+                    cards.remove((cid, mid))            # an old card that can no longer be edited: forget it
+                else:
+                    raise
+
+    async def _retire_cards(self, meal_id, note, keep=None):
+        """Turn the other cards of a meal into a one-line pointer to the newest one (no buttons)."""
+        for card in list(self._cards.get(meal_id, [])):
+            if card == keep:
+                continue
+            self._cards[meal_id].remove(card)
+            try:
+                await self._edit(card[0], card[1], note)
+            except TelegramError:
+                pass
 
     # ---------- updates ----------
     async def handle_update(self, u):
@@ -623,6 +650,10 @@ class TelegramBot:
                         same = None
                 if same is not None:            # the same photo again: show the meal it is already in, log nothing new
                     self.sessions[chat_id] = {"meal_id": same, "msg_id": note["message_id"], "last": time.time()}
+                    # The earlier card of this meal (the first reply, perhaps delayed) would otherwise sit next to this
+                    # one, both acting on the same single meal: keep one live card, the newest.
+                    await self._retire_cards(same, "↪️ Same photo again: this meal is shown in the message below.",
+                                             keep=(chat_id, note["message_id"]))
                     await self._refresh_meal_message(chat_id, note["message_id"], same)
                     return
                 if extending:
@@ -636,6 +667,7 @@ class TelegramBot:
                                                 "or describe what you ate.")
                     meal_id = food.store_meal(self.db, analysis, photos=photos, caption=caption, ts=ts, source=self.source)
                 if extending and s.get("msg_id"):  # old message loses its buttons, the new one carries them
+                    await self._retire_cards(meal_id, "↪️ Updated below.", keep=(chat_id, note["message_id"]))
                     try:
                         await self._edit(chat_id, s["msg_id"], "↪️ Updated below.")
                     except TelegramError:
