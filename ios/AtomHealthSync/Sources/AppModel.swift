@@ -3,6 +3,7 @@ import AtomHealthKit
 import Foundation
 import HealthKit
 import Observation
+import UIKit
 
 @MainActor @Observable
 final class AppModel {
@@ -34,6 +35,13 @@ final class AppModel {
     var chatCleanup: ChatCleanupOffer?
     /// The oldest ping the Mac has not answered yet (or the last answered one): drives "Checking Mac…" / "Mac not responding".
     var pingSentAt: Date?
+    /// Chat messages being sent again right now, when each was last sent again, and which of those attempts failed:
+    /// the bubble shows this, so a second tap is never needed (nor possible while one is running).
+    var resending: Set<String> = []
+    var resentAt: [String: Date] = [:]
+    var resendFailed: Set<String> = []
+    /// How long after a resend the bubble waits for the Mac before offering "Resend" again.
+    static let resendQuietSeconds: TimeInterval = 45
     var relayOK: Bool { config != nil && status != "Sync failed" && !status.hasPrefix("Device revoked") }
 
     private var config: (url: String, deviceID: String, token: String, key: Data)?
@@ -188,7 +196,12 @@ final class AppModel {
     /// Sends an unanswered message again (same bubble): its saved photos get fresh ids and chunks, so it works
     /// even when the Mac dropped half-received chunks or never got the first attempt.
     func resendChat(id: String) async {
-        guard config != nil, let m = await chatStore.prepareResend(id: id) else { return }
+        guard config != nil, !resending.contains(id) else { return }      // a second tap while one is running does nothing
+        resending.insert(id); resendFailed.remove(id)
+        defer { resending.remove(id) }
+        guard let m = await chatStore.prepareResend(id: id) else { return }
+        resentAt[id] = Date()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         var changes: [LocalChange] = [], ids: [String] = []
         for name in m.photos.prefix(ChatWire.maxPhotos) {
             guard let jpeg = try? Data(contentsOf: chatStore.mediaURL(name)) else { continue }
@@ -201,6 +214,12 @@ final class AppModel {
         pending = await store.pending().count
         chat = await chatStore.snapshot()
         await syncNow(health: false)
+        if error != nil || status == "Sync failed" {                      // it is queued and will go with the next sync
+            resendFailed.insert(id)
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        } else {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
     }
 
     /// What the chat header and the dot on the Chat button show; depends on the clock, so callers pass `now`.

@@ -23,7 +23,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.5</string>
 	<key>CFBundleVersion</key>
-	<string>6</string>
+	<string>7</string>
 	<key>NSCameraUsageDescription</key>
 	<string>AtomHealth takes meal photos for the chat with your AtomHealth coach. Photos are resized, then sent end-to-end encrypted to your Mac.</string>
 	<key>NSHealthShareUsageDescription</key>

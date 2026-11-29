@@ -71,23 +71,45 @@ struct MessageBubble: View {
                             in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .contextMenu {
                     if !plain.isEmpty { Button { UIPasteboard.general.string = plain } label: { Label("Copy", systemImage: "doc.on.doc") } }
-                    if mine, message.delivery != .answered {
+                    if mine, message.delivery != .answered, !model.resending.contains(message.id) {
                         Button { Task { await model.resendChat(id: message.id) } } label: { Label("Resend", systemImage: "arrow.clockwise") }
                     }
                     Button(role: .destructive, action: onDelete) { Label("Delete from this phone", systemImage: "trash") }
                 }
                 if !message.buttons.isEmpty { buttonRows }
-                if mine, message.delivery != .answered, Date().timeIntervalSince(message.date) > 45 {
-                    Button { Task { await model.resendChat(id: message.id) } } label: {
-                        Label("No reply yet. Resend", systemImage: "arrow.clockwise")
-                    }
-                    .font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
-                }
+                if mine, message.delivery != .answered { resendRow }
             }
             if !mine { Spacer(minLength: 40) }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .contain)
+    }
+
+    /// Under my unanswered message: the Resend button, or what the last resend is doing. It re-evaluates every few
+    /// seconds, and never offers a second tap while one is running or just happened.
+    private var resendRow: some View {
+        TimelineView(.periodic(from: .now, by: 3)) { ctx in
+            let id = message.id
+            let last = model.resentAt[id]
+            let quiet = AppModel.resendQuietSeconds
+            if model.resending.contains(id) {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Sending again…") }
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .accessibilityElement(children: .combine)
+            } else if let last, ctx.date.timeIntervalSince(last) < quiet {
+                let failed = model.resendFailed.contains(id)
+                Label(failed ? "No connection yet. It will go out with the next sync"
+                             : "Sent again at \(ChatFormat.time(last)). Waiting for the Mac…",
+                      systemImage: failed ? "wifi.exclamationmark" : "checkmark.circle")
+                    .font(.caption.weight(.semibold)).foregroundStyle(failed ? Color.orange : Color.secondary)
+                    .multilineTextAlignment(mine ? .trailing : .leading)
+            } else if ctx.date.timeIntervalSince(max(message.date, last ?? .distantPast)) > quiet {
+                Button { Task { await model.resendChat(id: id) } } label: {
+                    Label(last == nil ? "No reply yet. Resend" : "Still no reply. Resend", systemImage: "arrow.clockwise")
+                }
+                .font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
+            }
+        }
     }
 
     private var meta: some View {
