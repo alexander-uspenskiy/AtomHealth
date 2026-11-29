@@ -25,10 +25,14 @@ class HttpError extends Error {
   }
 }
 
-const json = (data: unknown, status = 200) =>
+// D1 hiccups (network blip, overload, reset) are transient: tell clients to retry instead of reporting a bug.
+const TRANSIENT_D1 = /network connection lost|overloaded|timed out|timeout|reset|temporar|unavailable|storage operation/i;
+
+const json = (data: unknown, status = 200, extra: Record<string, string> = {}) =>
   new Response(JSON.stringify(data), {
     status,
     headers: {
+      ...extra,
       "content-type": "application/json",
       "cache-control": "no-store",
       "strict-transport-security": "max-age=63072000; includeSubDomains",
@@ -222,7 +226,12 @@ export default {
       return await route(req, env);
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message }, e.status);
-      console.error("relay error", e instanceof Error ? e.message : "unknown");
+      // Name + message only (never the request: it carries tokens and ciphertext). The name was missing before, which
+      // made the rare 500s in the client logs impossible to tell apart.
+      const name = e instanceof Error ? e.name : typeof e;
+      const message = e instanceof Error ? e.message : "unknown";
+      console.error("relay error", req.method, new URL(req.url).pathname, name, message);
+      if (TRANSIENT_D1.test(message)) return json({ error: "temporarily unavailable" }, 503, { "retry-after": "5" });
       return json({ error: "internal error" }, 500);
     }
   },

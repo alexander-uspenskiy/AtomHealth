@@ -1,6 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { cleanup } from "../src/index";
+import worker, { cleanup } from "../src/index";
 
 beforeEach(async () => {
   await env.DB.batch([env.DB.prepare("DELETE FROM changes"), env.DB.prepare("DELETE FROM devices")]);
@@ -113,5 +113,18 @@ describe("relay", () => {
     const phone = await pairDevice("phone");
     await post("/v1/push", { records: [rec("record-0001")] }, phone.auth);
     expect(await cleanup(env, Math.floor(Date.now() / 1000) + 31 * 24 * 3600)).toBe(1);
+  });
+
+  it("answers a transient D1 failure with 503 + retry-after, and any other bug with a plain 500", async () => {
+    const failing = (msg: string) =>
+      ({ ADMIN_CODE: "x".repeat(20), DB: { prepare: () => { throw new Error(msg); } } }) as unknown as typeof env;
+    const req = () =>
+      new Request("https://relay.test/v1/pull", { headers: { authorization: "Bearer abcdefgh.ijklmnop" } });
+    const transient = await worker.fetch(req(), failing("D1_ERROR: Network connection lost"));
+    expect(transient.status).toBe(503);
+    expect(transient.headers.get("retry-after")).toBe("5");
+    const bug = await worker.fetch(req(), failing("cannot read properties of undefined"));
+    expect(bug.status).toBe(500);
+    expect(await bug.json()).toEqual({ error: "internal error" }); // no internals leak to the client
   });
 });

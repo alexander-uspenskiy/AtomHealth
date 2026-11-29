@@ -9,10 +9,12 @@ import html
 import json
 import logging
 import time
+import traceback
 
 import aiohttp
 
 from datetime import datetime
+from pathlib import Path
 
 from . import advisor, food, intent, visuals
 from .llm import LLMError
@@ -198,7 +200,11 @@ class TelegramBot:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            log.warning("bot handler failed: %s", self._scrub(e))
+            # str(e) is empty for a bare TimeoutError and the like: name the type and where it was raised. No
+            # exc_info: a full traceback would repeat the exception text unscrubbed (it can contain the bot token).
+            frames = traceback.extract_tb(e.__traceback__)
+            where = f" at {Path(frames[-1].filename).name}:{frames[-1].lineno} in {frames[-1].name}" if frames else ""
+            log.warning("bot handler failed: %s: %s%s", type(e).__name__, self._scrub(e), where)
 
     async def _run(self):
         backoff = 2
