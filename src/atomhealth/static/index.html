@@ -126,7 +126,16 @@ tbody tr:hover { background:var(--surface2); } tr:last-child td { border-bottom:
 .hrv-info { border-top:1px solid var(--border); padding-top:10px; font-size:13.5px; color:var(--text2); line-height:1.5; }
 .hrv-info summary { cursor:pointer; font-weight:650; color:var(--text); font-size:14.5px; }
 .hrv-info h3 { font-size:13.5px; margin:12px 0 4px; color:var(--text); } .hrv-info ul { margin:4px 0; padding-left:20px; } .hrv-info p { margin:8px 0; }
-.kpi.go { cursor:pointer; } .kpi.go:hover { border-color:var(--accent); }
+.kpi[data-go] { cursor:pointer; } .kpi[data-go]:hover, .kpi[data-go]:focus-visible { border-color:var(--accent); outline:none; }
+.kpi[data-go] .l .chip { margin-left:auto; } .kpi .l .go { font-style:normal; color:var(--muted); font-size:15px; line-height:1; margin-left:auto; }
+.kpi .l .chip + .go { margin-left:4px; } .kpi[data-go]:hover .l .go { color:var(--accent); }
+.md { width:min(780px, calc(100vw - 32px)); max-height:calc(100vh - 40px); padding:0; border:1px solid var(--border); border-radius:var(--radius); background:var(--surface); color:var(--text); box-shadow:0 24px 70px rgba(0,0,0,.3); }
+.md::backdrop { background:rgba(10,12,17,.5); backdrop-filter:blur(2px); }
+.md-in { padding:18px 20px 16px; }
+.md-h { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
+.md-t { font-size:19px; font-weight:700; letter-spacing:-.01em; }
+.md-x { flex:none; border:1px solid var(--border); background:var(--surface2); color:var(--text2); width:32px; height:32px; border-radius:9px; cursor:pointer; font-size:15px; }
+.md .pills { width:max-content; max-width:100%; margin-top:12px; }
 .kpi .l { font-size:12px; color:var(--muted); font-weight:600; }
 .kpi .v { font-size:21px; font-weight:700; letter-spacing:-.02em; margin:2px 0; }
 .kpi .v small { font-size:12px; color:var(--muted); font-weight:500; margin-left:3px; }
@@ -539,6 +548,14 @@ td.items { white-space:normal; min-width:200px; color:var(--text2); font-size:13
   </div>
 </section>
 </main>
+<dialog class="md" id="md" aria-labelledby="mdTitle"><div class="md-in">
+  <div class="md-h"><div><div class="md-t" id="mdTitle"></div><p class="sub" id="mdSub"></p></div><button type="button" class="md-x" id="mdClose" aria-label="Close">✕</button></div>
+  <div class="hrv-sum" id="mdSum"></div>
+  <div class="chart-box"><canvas id="cMd"></canvas></div>
+  <div class="pills" id="mdRange"></div>
+  <div class="hrv-stats" id="mdStats"></div>
+  <details class="hrv-info" id="mdInfo" open></details>
+</div></dialog>
 <footer class="foot"><img src="/assets/icon-192.png?v=3" width="20" height="20" alt=""><span><b>AtomHealth</b> · private by design: your data stays on your Mac and syncs end-to-end encrypted to your phone. Informational only, not medical advice.</span></footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
@@ -565,7 +582,7 @@ const bmiKg = b => b * hM() * hM();
 function applyTheme(t) {
   if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   document.querySelectorAll('#theme button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
-  if (S) { renderCharts(); if (typeof renderActivity === 'function') { renderActivity(); renderActCard(); } }
+  if (S) { renderCharts(); if (typeof renderActivity === 'function') { renderActivity(); renderActCard(); } if ($('md').open) renderMd(); }
 }
 let theme = 'auto'; try { theme = localStorage.getItem('theme') || 'auto'; } catch (e) {}
 document.querySelectorAll('#theme button').forEach(b => b.onclick = () => { try { localStorage.setItem('theme', b.dataset.t); } catch (e) {} applyTheme(b.dataset.t); });
@@ -590,6 +607,7 @@ $('range').onchange = e => { rangeDays = +e.target.value; renderCharts(); };
 async function load() { S = await (await fetch('/api/state')).json(); renderAll(); }
 function renderAll() {
   renderLive(S.live); renderActivity(); renderActCard(); renderKpis(); renderGauges(); renderGoal(); renderStats(); renderAnalysis(); renderNutrition(); renderHist(); renderMeals(); renderToday(); renderCoach(); fillSettings(); renderCharts();
+  if ($('md').open) renderMd();
 }
 
 function renderLive(l) {
@@ -646,7 +664,7 @@ function renderKpis() {
     const da = a[k] != null && prior.length ? a[k] - prior.reduce((s, v) => s + v, 0) / prior.length : null;
     const clsA = da == null || Math.abs(da) < 0.005 ? 't2' : da * good > 0 ? 'pos' : 'neg';
     const avgLine = da == null ? '' : ` <span class="${clsA}" title="Latest vs average of the ${prior.length} reading${prior.length === 1 ? '' : 's'} in the previous 7 days">· ${sgn(da, dp)} vs 7-day avg</span>`;
-    return `<div class="kpi"${z ? ` data-z="${z.cls}" style="--kz:var(--${z.cls})"` : ''}><div class="l">${l}${z ? `<span class="chip ${z.cls}">${z.label}</span>` : ''}</div><div class="v">${fmt(a[k], dp)}<small>${u}</small></div><div class="d ${cls}">${d == null ? '&nbsp;' : sgn(d, dp) + ' since last'}${avgLine}</div>${tline}${spark(k)}</div>`;
+    return `<div class="kpi"${z ? ` data-z="${z.cls}" style="--kz:var(--${z.cls})"` : ''}${goAttr(k)}><div class="l">${l}${z ? `<span class="chip ${z.cls}">${z.label}</span>` : ''}${goI}</div><div class="v">${fmt(a[k], dp)}<small>${u}</small></div><div class="d ${cls}">${d == null ? '&nbsp;' : sgn(d, dp) + ' since last'}${avgLine}</div>${tline}${spark(k)}</div>`;
   }).join('');
 }
 
@@ -899,7 +917,8 @@ function renderActKpis(box, n) {
   const days = A().days, latest = days.length ? days[days.length - 1] : null;
   const prior = actDays(8, true), isToday = latest && latest.day === A().today;
   const lab = isToday ? 'today' : latest ? fday(latest.day) : '';
-  const kp = (l, v, u, d, key) => `<div class="kpi"><div class="l" data-info="k:${key}">${l}</div><div class="v">${v}<small>${u}</small></div><div class="d">${d}</div></div>`;
+  const GO = { 'Active energy': 'active', Steps: 'steps', Workouts: 'workout', 'Avg daily burn': 'burn', 'Avg energy balance': 'balance' };
+  const kp = (l, v, u, d, key) => `<div class="kpi"${goAttr(GO[key])}><div class="l" data-info="k:${key}">${l}${GO[key] ? goI : ''}</div><div class="v">${v}<small>${u}</small></div><div class="d">${d}</div></div>`;
   const out = [];
   if (latest && latest.active_kcal != null) out.push(kp(`Active energy ${lab}`, int(latest.active_kcal), 'kcal', vsAvg(latest.active_kcal, mean(prior.map(d => d.active_kcal).filter(v => v != null)), ''), 'Active energy'));
   if (latest && latest.steps != null) out.push(kp(`Steps ${lab}`, int(latest.steps), '', vsAvg(latest.steps, mean(prior.map(d => d.steps).filter(v => v != null)), ''), 'Steps'));
@@ -940,42 +959,9 @@ function mkBars(id, labels, datasets, { stacked = false, unit = '', ticks = 8 } 
 const monday = k => { const d = keyDate(k), w = (d.getDay() + 6) % 7; d.setDate(d.getDate() - w); return dayKey(d); };
 
 function renderHrv(n) {
-  const card = $('hrvCard'), all = A().days.filter(d => d.hrv != null);
-  card.hidden = !all.length;
-  if (card.hidden) return;
-  const days = actDays(n), labels = days.map(d => d.day), vals = days.map(d => d.hrv);
-  const have = vals.filter(v => v != null);
-  const col = css('--z1'), acc = css('--accent'), txt = css('--muted'), grid = css('--border');
-  const roll = vals.map((_, i) => { const w = vals.slice(Math.max(0, i - 6), i + 1).filter(v => v != null); return w.length >= 3 ? mean(w) : null; });
-  const mu = mean(have); let lo = null, hi = null;
-  if (have.length >= 5) { const sd = Math.sqrt(have.reduce((a, v) => a + (v - mu) ** 2, 0) / (have.length - 1)); lo = mu - .75 * sd; hi = mu + .75 * sd; }
-  const base = mean(all.filter(d => d.day !== A().today).slice(-7).map(d => d.hrv));
-  const latest = all[all.length - 1].hrv, ratio = base ? latest / base : null;
-  const word = ratio == null ? 'No baseline yet' : ratio >= 1.05 ? 'Above your baseline' : ratio >= .95 ? 'At your baseline' : ratio >= .8 ? 'Below your baseline' : 'Low: go easy today';
-  const cls = ratio == null ? 't2' : ratio >= .95 ? 'pos' : ratio >= .8 ? '' : 'neg';
-  $('cHrvSub').textContent = `Daily average SDNN from Apple Health · last ${n} days`;
-  $('hrvSum').innerHTML = `<span><b>${int(latest)}<small>ms</small></b> latest</span><span class="${cls}"><b style="font-size:14px">${word}</b></span>`;
-  $('hrvStats').innerHTML = [['Average', mu], ['Lowest', have.length ? Math.min(...have) : null], ['Highest', have.length ? Math.max(...have) : null], ['7-day baseline', base]]
-    .map(([l, v]) => `<div>${l}<b>${v == null ? '—' : int(v) + ' ms'}</b></div>`).join('');
-  if (charts.cHrv) charts.cHrv.destroy();
-  const ds = [];
-  if (lo != null) {
-    ds.push({ type: 'line', label: '_lo', data: labels.map(() => lo), borderWidth: 0, pointRadius: 0, fill: false, order: 5 });
-    ds.push({ type: 'line', label: 'Your normal range', data: labels.map(() => hi), borderWidth: 0, pointRadius: 0, backgroundColor: col + '22', fill: '-1', order: 5 });
-  }
-  if (base != null) ds.push({ type: 'line', label: 'Baseline', data: labels.map(() => base), borderColor: txt, borderDash: [6, 5], borderWidth: 1.6, pointRadius: 0, order: 3 });
-  ds.push({ type: 'line', label: 'Daily', data: vals, borderColor: col + 'aa', backgroundColor: col, borderWidth: 1.6, pointRadius: n > 90 ? 0 : n > 30 ? 2 : 3.5, tension: .3, spanGaps: true, order: 2 });
-  ds.push({ type: 'line', label: '7-day average', data: roll, borderColor: acc, backgroundColor: acc, borderWidth: 3, pointRadius: 0, tension: .3, spanGaps: true, order: 1 });
-  charts.cHrv = new Chart($('cHrv'), {
-    data: { labels, datasets: ds },
-    options: { animation: false, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-      plugins: { legend: { position: 'bottom', labels: { color: css('--text2'), usePointStyle: true, boxWidth: 8, filter: i => i.text && !i.text.startsWith('_') } },
-        tooltip: { backgroundColor: css('--text'), titleColor: css('--surface'), bodyColor: css('--surface'), padding: 10, cornerRadius: 8,
-          filter: i => !i.dataset.label.startsWith('_') && i.dataset.label !== 'Your normal range',
-          callbacks: { title: i => keyDate(i[0].label).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }), label: c => c.parsed.y == null ? null : ` ${c.dataset.label}: ${Math.round(c.parsed.y)} ms` } } },
-      scales: { x: { grid: { display: false }, border: { display: false }, ticks: { color: txt, maxTicksLimit: 8, maxRotation: 0, callback(v) { return fday(this.getLabelForValue(v)); } } },
-        y: { grid: { color: grid }, border: { display: false }, ticks: { color: txt } } } },
-  });
+  const card = $('hrvCard');
+  card.hidden = !A().days.some(d => d.hrv != null);
+  if (!card.hidden) renderDetail('hrv', n, { sub: 'cHrvSub', sum: 'hrvSum', chart: 'cHrv', stats: 'hrvStats' });
 }
 function renderActivity() {
   const empty = !hasAct();
@@ -1140,7 +1126,8 @@ function renderActCard() {
 function renderHeartKpis() {
   const last = k => { const r = A().days.filter(d => d[k] != null); return r.length ? r[r.length - 1] : null; };
   const base = k => mean(A().days.filter(d => d[k] != null && d.day !== A().today).slice(-7).map(d => d[k]));
-  const kp = (l, v, u, d, c) => `<div class="kpi${l === 'Heart rate variability' ? ' go" data-go="hrv" title="Open the detailed HRV chart' : ''}"><div class="l">${l}${l === 'Heart rate variability' ? '<span class="chip">details ›</span>' : ''}</div><div class="v">${v}<small>${u}</small></div><div class="d ${c || 't2'}">${d}</div></div>`;
+  const GO = { 'Resting heart rate': 'rhr', 'Heart rate variability': 'hrv', 'VO₂ max': 'vo2' };
+  const kp = (l, v, u, d, c) => `<div class="kpi"${goAttr(GO[l])}><div class="l">${l}${GO[l] ? goI : ''}</div><div class="v">${v}<small>${u}</small></div><div class="d ${c || 't2'}">${d}</div></div>`;
   const out = [], r = last('resting_hr'), h = last('hrv'), v = last('vo2max');
   if (r) { const b = base('resting_hr'), df = b == null ? 0 : r.resting_hr - b;
     out.push(kp('Resting heart rate', int(r.resting_hr), 'bpm', b == null ? 'no 7-day avg yet' : `${sgn(df, 0)} bpm vs 7-day avg · ${df <= 3 ? (df < -2 ? 'well recovered' : 'steady') : df <= 6 ? 'a little high' : 'elevated'}`, df <= 3 ? 'pos' : df <= 6 ? '' : 'neg')); }
@@ -1149,11 +1136,156 @@ function renderHeartKpis() {
   if (v) out.push(kp('VO₂ max', fmt(v.vo2max, 1), 'mL/kg/min', `cardio fitness · ${fday(v.day)}`));
   if (out.length) $('actCardKpis').insertAdjacentHTML('beforeend', out.join(''));
 }
+/* ---------------- indicator drill-down: any tile with data-go opens a detailed chart ---------------- */
+const goAttr = k => k ? ` data-go="${k}" tabindex="0" role="button" title="Open the detailed chart"` : '';
+const goI = '<i class="go" aria-hidden="true">›</i>';
+const SRC_H = 'From Apple Health', SRC_R = 'From your scale readings, the last one each day';
+const MD = {
+  weight: { title: 'Weight', unit: 'kg', dp: 1, r: 'weight', color: '--accent', src: SRC_R, goal: () => tgtW(), goalLabel: () => isDefault('target_weight') ? 'Optimal' : 'Target' },
+  bmi: { title: 'BMI', unit: '', dp: 1, r: 'bmi', color: '--accent', src: SRC_R },
+  fat_pct: { title: 'Body fat', unit: '%', dp: 1, r: 'fat_pct', color: '--z5', src: SRC_R, goal: () => tgtF(), goalLabel: () => isDefault('target_fat_pct') ? 'Optimal' : 'Target' },
+  lean_kg: { title: 'Lean mass', unit: 'kg', dp: 1, r: 'lean_kg', color: '--z2', src: SRC_R },
+  muscle_kg: { title: 'Muscle (est.)', unit: 'kg', dp: 1, r: 'muscle_kg', color: '--z2', src: SRC_R },
+  water_pct: { title: 'Body water', unit: '%', dp: 1, r: 'water_pct', color: '--z1', src: SRC_R },
+  steps: { title: 'Steps', unit: '', dp: 0, bars: true, v: d => d.steps, goal: () => GOAL.steps, color: '--accent', src: SRC_H },
+  active: { title: 'Active energy', unit: 'kcal', dp: 0, bars: true, v: d => d.active_kcal, goal: () => GOAL.active, color: '--z5', src: SRC_H },
+  workout: { title: 'Workout minutes', unit: 'min', dp: 0, bars: true, v: d => dayWorkoutMin(d.day), goal: () => GOAL.workout, color: '--z2', src: 'Workouts from Apple Health, minutes per day' },
+  burn: { title: 'Daily burn', unit: 'kcal', dp: 0, bars: true, v: burnOf, color: '--z5', src: 'Active + resting energy from Apple Health',
+    base: () => S.nutrition && S.nutrition.maintenance, baseLabel: 'Plan estimate' },
+  balance: { title: 'Energy balance', unit: 'kcal', dp: 0, bars: true, signed: true, color: '--z2', src: 'Food logged minus energy burned, days that have both',
+    v: d => burnOf(d) != null && intakeOf(d) != null ? intakeOf(d) - burnOf(d) : null, base: () => S.nutrition && S.nutrition.adjust, baseLabel: 'Plan' },
+  rhr: { title: 'Resting heart rate', unit: 'bpm', dp: 0, v: d => d.resting_hr, color: '--z6', src: SRC_H },
+  hrv: { title: 'Heart rate variability', unit: 'ms', dp: 0, v: d => d.hrv, color: '--z1', src: 'Daily average SDNN from Apple Health', baseLabel: '7-day baseline' },
+  vo2: { title: 'VO₂ max', unit: 'mL/kg/min', dp: 1, v: d => d.vo2max, color: '--z3', src: 'Cardio fitness estimated by Apple Watch' },
+};
+// one value per calendar day over the last n days, oldest first (null where there is none)
+function mdSeries(m, n) {
+  const keys = []; for (let i = n - 1; i >= 0; i--) keys.push(keyAgo(i));
+  if (m.r) {
+    const by = new Map(); S.readings.forEach(r => { if (r[m.r] != null) by.set(dayKey(new Date(r.ts * 1000)), r[m.r]); });
+    return { keys, vals: keys.map(k => by.has(k) ? by.get(k) : null) };
+  }
+  const by = new Map(A().days.map(d => [d.day, d]));
+  return { keys, vals: keys.map(k => { const v = m.v(by.get(k) || { day: k }); return v == null ? null : v; }) };
+}
+function mdStatus(key, latest, base) {
+  const m = MD[key];
+  if (m.r) { const z = kpiZone(m.r, last()); return z ? `<span class="chip ${z.cls}">${z.label}</span>` : ''; }
+  let w = null, c = '';
+  if (key === 'hrv' && base) { const r = latest / base; w = r >= 1.05 ? 'Above your baseline' : r >= .95 ? 'At your baseline' : r >= .8 ? 'Below your baseline' : 'Low: go easy today'; c = r >= .95 ? 'pos' : r >= .8 ? '' : 'neg'; }
+  else if (key === 'hrv') w = 'No baseline yet';
+  if (key === 'rhr' && base != null) { const df = latest - base; w = df <= 3 ? (df < -2 ? 'Well recovered' : 'Steady') : df <= 6 ? 'A little high' : 'Elevated'; c = df <= 3 ? 'pos' : df <= 6 ? '' : 'neg'; }
+  if (key === 'balance') { w = Math.abs(latest) < 100 ? 'Balanced' : latest < 0 ? 'Deficit' : 'Surplus'; c = 't2'; }
+  return w ? `<span class="${c}"><b style="font-size:14px">${w}</b></span>` : '';
+}
+// Draws a metric's detail into the given elements: latest value and verdict, the chart (daily values, 7-reading average,
+// your normal range, baseline or plan, goal) and the period's stats. Used by the dialog and the Activity tab's HRV card.
+function renderDetail(key, n, ids) {
+  const m = MD[key], { keys, vals } = mdSeries(m, n), f = v => v == null ? '—' : m.signed ? sgn(v, m.dp) : m.dp ? fmt(v, m.dp) : int(v);
+  const partial = m.bars ? vals.length - 1 : -1;                       // today's total is still growing
+  const done = vals.filter((v, i) => v != null && i !== partial), mu = mean(done);
+  const all = m.r ? null : mdSeries(m, 400).vals;
+  const li = m.r ? -1 : all.map(v => v != null).lastIndexOf(true), latest = m.r ? (S.readings.length ? last()[m.r] : null) : li < 0 ? null : all[li];
+  const when = m.bars && li === all.length - 1 ? 'today' : 'latest';
+  let base = null;
+  if (m.base) base = m.base() ?? null;
+  else if (m.r) { const a = last(), p = a ? S.readings.slice(0, -1).filter(r => r.ts >= a.ts - 7 * DAY && r[m.r] != null).map(r => r[m.r]) : []; base = mean(p); }
+  else base = mean(all.slice(0, -1).filter(v => v != null).slice(-7));
+  const baseLabel = m.baseLabel || '7-day average', goal = m.goal ? m.goal() : null;
+  const roll = vals.map((v, i) => { if (v == null) return null; const w = []; for (let j = i; j >= 0 && w.length < 7; j--) if (vals[j] != null) w.push(vals[j]); return w.length >= 3 ? mean(w) : null; });
+  let lo = null, hi = null;
+  if (!m.bars && done.length >= 5) { const sd = Math.sqrt(done.reduce((a, v) => a + (v - mu) ** 2, 0) / (done.length - 1)); lo = mu - .75 * sd; hi = mu + .75 * sd; }
+  $(ids.sub).textContent = `${m.src} · last ${n === 365 ? 'year' : n + ' days'}`;
+  $(ids.sum).innerHTML = latest == null ? `<span class="muted">No ${m.title.toLowerCase()} data yet.</span>` :
+    `<span><b>${f(latest)}<small>${m.unit}</small></b> ${when}</span>${mdStatus(key, latest, base)}`;
+  const u = m.unit ? ' ' + m.unit : '';
+  $(ids.stats).innerHTML = [['Average', mu], ['Lowest', done.length ? Math.min(...done) : null], ['Highest', vals.some(v => v != null) ? Math.max(...vals.filter(v => v != null)) : null], [baseLabel, base]]
+    .map(([l, v]) => `<div>${l}<b>${v == null ? '—' : f(v) + u}</b></div>`).join('');
+  const col = css(m.color), acc = css('--accent'), txt = css('--muted'), grid = css('--border');
+  if (charts[ids.chart]) charts[ids.chart].destroy();
+  const ds = [];
+  if (lo != null) {
+    ds.push({ type: 'line', label: '_lo', data: keys.map(() => lo), borderWidth: 0, pointRadius: 0, fill: false, order: 5 });
+    ds.push({ type: 'line', label: 'Your normal range', data: keys.map(() => hi), borderWidth: 0, pointRadius: 0, backgroundColor: col + '22', fill: '-1', order: 5 });
+  }
+  if (base != null) ds.push({ type: 'line', label: baseLabel, data: keys.map(() => base), borderColor: txt, borderDash: [6, 5], borderWidth: 1.6, pointRadius: 0, order: 3 });
+  if (goal != null) ds.push({ type: 'line', label: m.goalLabel ? m.goalLabel() : 'Goal', data: keys.map(() => goal), borderColor: css('--good'), borderDash: [2, 4], borderWidth: 1.8, pointRadius: 0, order: 3 });
+  const pointName = m.r ? 'Readings' : 'Daily';
+  ds.push(m.bars ? { type: 'bar', label: pointName, data: vals, backgroundColor: col + 'b3', borderRadius: 2, order: 4 }
+    : { type: 'line', label: pointName, data: vals, borderColor: col + 'aa', backgroundColor: col, borderWidth: 1.6, pointRadius: m.r ? (n > 90 ? 1.5 : 3) : n > 90 ? 0 : n > 30 ? 2 : 3.5, tension: .3, spanGaps: true, order: 2 });
+  if (roll.some(v => v != null)) ds.push({ type: 'line', label: m.bars ? 'Rolling average' : '7-reading average', data: roll, borderColor: acc, backgroundColor: acc, borderWidth: 3, pointRadius: 0, tension: .3, spanGaps: true, order: 1 });
+  charts[ids.chart] = new Chart($(ids.chart), {
+    data: { labels: keys, datasets: ds },
+    options: { animation: false, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'bottom', labels: { color: css('--text2'), usePointStyle: true, boxWidth: 8, filter: i => i.text && !i.text.startsWith('_') } },
+        tooltip: { backgroundColor: css('--text'), titleColor: css('--surface'), bodyColor: css('--surface'), padding: 10, cornerRadius: 8,
+          filter: i => !i.dataset.label.startsWith('_') && i.dataset.label !== 'Your normal range',
+          callbacks: { title: i => keyDate(i[0].label).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }), label: c => c.parsed.y == null ? null : ` ${c.dataset.label}: ${f(c.parsed.y)}${u}` } } },
+      scales: { x: { grid: { display: false }, border: { display: false }, ticks: { color: txt, maxTicksLimit: 8, maxRotation: 0, callback(v) { return fday(this.getLabelForValue(v)); } } },
+        y: { beginAtZero: !!m.bars, grid: { color: grid }, border: { display: false }, ticks: { color: txt, callback: v => v.toLocaleString() } } } },
+  });
+  return { bars: !!m.bars, r: !!m.r, band: lo != null, base: base != null, baseLabel, goal: goal != null };
+}
+const MD_INFO = {
+  hrv: { what: 'HRV', about: ['Your heartbeat is not a metronome. The time between beats varies by a few milliseconds, and heart rate variability (HRV) measures how much. Apple Health records it as SDNN, the spread of those gaps, in milliseconds.', 'Higher usually means your nervous system is relaxed and recovered; lower means it is under load from hard training, stress, illness, alcohol or short sleep.'],
+    matters: ['Compare with yourself, not other people: HRV differs a lot by age, genetics and device, so 40 ms can be normal for one person and 90 ms for another.', 'Trends beat single days. One low reading is common; several days below the band suggest you need rest.', 'Below 80% of baseline we say go easy; at or above 95% you are at baseline.', 'Helpers: consistent sleep, easy aerobic exercise, less alcohol, managing stress.'] },
+  rhr: { what: 'resting heart rate', about: ['Your heart rate while you are calm and still, which Apple Watch estimates from readings through the day. A fitter heart pumps more per beat, so it needs fewer beats at rest.', 'Most adults sit between 60 and 80 bpm; regular endurance training can bring it into the 50s or lower.'],
+    matters: ['Watch for jumps against your own average: 3–6 bpm above it often means a hard training block, poor sleep, stress, alcohol or an illness starting.', 'Up to 3 bpm above your 7-day average counts as steady; more than 6 above is elevated.', 'A slow fall over weeks is a sign of improving fitness.', 'Caffeine, heat, dehydration and some medicines raise it too.'] },
+  vo2: { what: 'VO₂ max', about: ['The most oxygen your body can use during hard exercise, in millilitres per kilogram per minute. Apple Watch estimates it from your heart rate during outdoor walks, runs and hikes.', 'It is one of the strongest predictors of long-term health: higher is better.'],
+    matters: ['It changes slowly; look at months, not days.', 'Regular cardio, including some harder intervals, raises it; losing body fat raises it too because it is measured per kilogram.', 'Estimates need outdoor workouts with GPS, so gaps are normal.'] },
+  steps: { what: 'your step count', about: ['Steps counted by your iPhone or Apple Watch each day, from all sources in Apple Health. They are the simplest measure of everyday movement outside workouts.'],
+    matters: ['Around 8,000 a day or more is active; under 5,000 is low.', 'Benefits for heart health and longevity rise steeply up to about 7,000–8,000 steps and keep growing more slowly after that.', 'Short walks after meals also help blood sugar.', 'Your average over a week says more than any single day.'] },
+  active: { what: 'active energy', about: ['Calories burned through movement and exercise (Apple "Active Energy"), on top of what your body burns at rest.'],
+    matters: ['500 kcal a day is the goal ring; 400–600 is active.', 'Workout energy is already part of it, so do not add the two.', 'Watch estimates carry around 10–20% error; compare with yourself over time.'] },
+  workout: { what: 'workout time', about: ['The length of the workouts recorded in Apple Health (end minus start), added up per day.', 'The WHO advises at least 150 minutes of moderate activity a week.'],
+    matters: ['150 minutes a week is the goal; 60 minutes is a start worth building on.', 'Mix in strength training twice a week, especially while losing weight.', 'Spreading activity over most days beats one long session.', 'Easy days count: they help recovery and HRV.'] },
+  burn: { what: 'daily burn', about: ['Active energy plus resting energy for each day: everything your body burned, as Apple Health estimates it. Resting energy is calculated from your profile, not measured.'],
+    matters: ['The dashed line is the maintenance (TDEE) from your Nutrition plan; a measured burn well above or below it means the plan\'s activity level may be off.', 'Use the average over a few weeks rather than single days.'] },
+  balance: { what: 'energy balance', about: ['Calories you ate (meals saved on this Mac plus nutrition other Health apps recorded) minus calories you burned (active plus resting energy) for each day that has both.', 'Negative is a deficit and points to weight loss; positive is a surplus. About 7,700 kcal equals a kilogram of body weight.'],
+    matters: ['Only days with logged food appear, so meals you did not log look like a deficit.', 'The dashed line is the daily deficit or surplus your plan aims for.', 'Watch the average over a week rather than single days: burn estimates carry around 10% error.', 'A deficit of 300–500 kcal a day is sustainable for most people.'] },
+  weight: { what: 'weight', about: ['Each dot is a weigh-in from your scale (the last one of the day). Weight swings 1–2 kg within a day with water, food and salt, so a single reading says little.'],
+    matters: ['Weigh at the same time, ideally in the morning before eating.', 'Judge progress by the 2–3 week trend, not the day-to-day change.', '0.25–0.75 kg a week is a sustainable pace for losing weight.'] },
+  bmi: { what: 'BMI', about: ['Body mass index: weight in kilograms divided by height in metres squared. 18.5–25 is the healthy range for most adults (WHO).'],
+    matters: ['BMI ignores muscle, so very muscular people can read as overweight.', 'It moves exactly with weight, so the trend matches the weight chart.'] },
+  fat_pct: { what: 'body fat', about: ['An estimate, not a measurement: the Deurenberg formula from your BMI, age and sex (1.20 × BMI + 0.23 × age − 10.8 for men − 5.4). The scale\'s impedance is not used.'],
+    matters: ['Because it comes from BMI, it moves with your weight and cannot show fat lost while muscle is gained.', 'Read the trend against your target rather than the exact number.', 'Protein and strength training protect muscle while losing weight.'] },
+  lean_kg: { what: 'lean mass', about: ['Weight minus fat mass, where fat mass is weight × the estimated body fat %. It is a formula estimate that moves opposite to body fat.'],
+    matters: ['It falls a little as weight falls; a large drop suggests too fast a pace.', 'Treat it as a rough guide: it comes from the body fat estimate.'] },
+  muscle_kg: { what: 'muscle (estimate)', about: ['Lean mass × 0.52 for men or 0.47 for women: a population share of skeletal muscle, not a measurement.'],
+    matters: ['Strength training and enough protein build or keep muscle, though this estimate cannot show it directly.', 'It follows lean mass, so read the trend rather than the number.'] },
+  water_pct: { what: 'body water', about: ['Estimated as 0.73 × lean mass ÷ weight, because lean tissue is about 73% water. It rises as body fat falls.'],
+    matters: ['Typical ranges: men 50–65%, women 45–60%.', 'It is calculated, not measured, so drinking more does not change it.'] },
+};
+function mdInfoHtml(key, r) {
+  const i = MD_INFO[key], li = a => '<ul>' + a.map(x => `<li>${x}</li>`).join('') + '</ul>', how = [];
+  how.push(r.bars ? 'Bars are daily totals; the thick line is the rolling average of the last 7 days. Today\'s bar is still filling in, so the average and lowest value leave it out.'
+    : `Dots are ${r.r ? 'your readings' : 'daily values'}; the thick line smooths them over 7 readings.`);
+  if (r.band) how.push('The shaded band is your own normal range (average ± 0.75 standard deviations). Inside it is ordinary day-to-day noise.');
+  if (r.base) how.push(r.baseLabel === 'Plan' ? 'The dashed line is the daily deficit or surplus your Nutrition plan aims for.' : r.baseLabel === 'Plan estimate' ? 'The dashed line is the maintenance burn your Nutrition plan estimates.' : `The dashed line is your ${r.baseLabel}, the same one the tile compares against.`);
+  if (r.goal) how.push('The green dotted line is your goal.');
+  return `<summary>What is ${i.what}?</summary>${i.about.map(p => `<p>${p}</p>`).join('')}<h3>How to read the chart</h3>${li(how)}<h3>What matters</h3>${li(i.matters)}<p class="muted">Not medical advice. Talk to a doctor about persistent changes or symptoms.</p>`;
+}
+let mdKey = null, mdDays = 30;
+function renderMd() {
+  const m = MD[mdKey]; if (!m) return;
+  $('mdTitle').textContent = m.title;
+  $('mdRange').innerHTML = [7, 30, 90, 365].map(d => `<button type="button" data-d="${d}" aria-pressed="${d === mdDays}">${d === 365 ? '1 year' : d + ' days'}</button>`).join('');
+  $('mdRange').querySelectorAll('button').forEach(b => b.onclick = () => { mdDays = +b.dataset.d; renderMd(); });
+  $('mdInfo').innerHTML = mdInfoHtml(mdKey, renderDetail(mdKey, mdDays, { sub: 'mdSub', sum: 'mdSum', chart: 'cMd', stats: 'mdStats' }));
+}
+function openMd(key) { if (!MD[key] || !S) return; mdKey = key; if (!$('md').open) $('md').showModal(); renderMd(); $('md').scrollTop = 0; }
+document.addEventListener('click', e => {
+  if (!e.target.closest || e.target.closest('.info')) return;              // the (i) hint inside a tile opens its tooltip instead
+  const t = e.target.closest('.kpi[data-go]'); if (t) openMd(t.dataset.go);
+});
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.kpi[data-go]')) { e.preventDefault(); openMd(e.target.dataset.go); } });
+$('mdClose').onclick = () => $('md').close();
+$('md').addEventListener('click', e => { if (e.target === $('md')) $('md').close(); });   // click on the backdrop
+$('md').addEventListener('close', () => { if (charts.cMd) { charts.cMd.destroy(); delete charts.cMd; } });
 document.querySelectorAll('#trRange button').forEach(b => b.onclick = () => {
   trDays = +b.dataset.d; document.querySelectorAll('#trRange button').forEach(x => x.setAttribute('aria-pressed', x === b)); renderTrend();
 });
 $('actMore').onclick = () => showTab('activity');
-$('actCardKpis').addEventListener('click', e => { if (e.target.closest('[data-go="hrv"]')) { showTab('activity'); const c = $('hrvCard'); c && !c.hidden && c.scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
 document.querySelectorAll('#actRange button').forEach(b => b.onclick = () => {
   actRange = +b.dataset.d; wkAll = false;
   document.querySelectorAll('#actRange button').forEach(x => x.setAttribute('aria-pressed', x === b));
