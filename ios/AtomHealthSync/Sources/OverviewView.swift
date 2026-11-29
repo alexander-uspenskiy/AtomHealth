@@ -6,6 +6,7 @@ import SwiftUI
 /// Pull down to sync.
 struct OverviewView: View {
     let model: AppModel
+    @State private var openKPI: DashboardMath.KPI?
 
     var body: some View {
         NavigationStack {
@@ -111,7 +112,16 @@ struct OverviewView: View {
 
     private func kpiGrid(_ m: DashboardMath) -> some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            ForEach(m.kpis()) { KPICard(k: $0) }
+            ForEach(m.kpis()) { k in
+                Button { openKPI = k } label: { KPICard(k: k) }.buttonStyle(.plain)
+                    .accessibilityHint("Opens the detailed chart")
+            }
+        }
+        .sheet(item: $openKPI) { k in
+            let color = k.id == "weight" ? HealthPalette.color(.weight) : k.id == "fat_pct" ? HealthPalette.color(.fat)
+                : k.zone.map { Theme.zone($0.cls) } ?? Theme.accent
+            MetricDetailView(color: color, status: k.zone.map { ($0.label, Theme.zone($0.cls)) },
+                             info: .body(k.id, label: k.label)) { m.detail(k.id, days: $0) }
         }
     }
 
@@ -231,6 +241,7 @@ private struct KPICard: View {
                 Text(k.label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
                 if let z = k.zone { Chip(text: z.label, color: Theme.zone(z.cls)) }
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
             }
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(Fmt.num(k.value, k.decimals)).font(.title2.weight(.bold)).monospacedDigit()

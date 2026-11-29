@@ -98,11 +98,33 @@ struct ContentView: View {
             }
             .buttonStyle(BrandButtonStyle()).disabled(model.busy).opacity(model.busy ? 0.6 : 1)
         }
+        Card(title: "About") {
+            row("Version", appVersion)
+            Divider(); row("License", "MIT")
+            Divider()
+            Link(destination: Self.repoURL) {
+                HStack { Text("GitHub").foregroundStyle(.secondary); Spacer()
+                    Text("alexander-uspenskiy/AtomHealth").fontWeight(.semibold)
+                    Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)) }
+                    .font(.subheadline).foregroundStyle(Theme.accent)
+            }
+            Text("© 2026 Alexander Uspenskiy").font(.caption).foregroundStyle(.secondary)
+        }
         Button("Unpair this phone", role: .destructive) { confirmUnpair = true }
             .font(.subheadline).frame(maxWidth: .infinity).padding(.top, 6)
             .confirmationDialog("Unpair this phone?", isPresented: $confirmUnpair, titleVisibility: .visible) {
                 Button("Unpair", role: .destructive) { model.unpair() }
             } message: { Text("Removes the token and data key from this phone. Health data stays where it is. You will need a new pairing code from your Mac.") }
+    }
+
+    private static let repoURL = URL(string: "https://github.com/alexander-uspenskiy/AtomHealth")!
+
+    /// "1.4 (5)": marketing version and build number from Info.plist, so it can never drift from the real build.
+    private var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let v = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(v) (\(b))"
     }
 
     private var macLabel: String {

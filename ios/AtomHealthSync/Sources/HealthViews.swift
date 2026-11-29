@@ -175,17 +175,31 @@ private struct RingView: View {
 struct IndexGrid: View {
     let items: [HealthMath.Index]
     let m: HealthMath
-    @State private var showHRV = false
+    @State private var open: HealthMath.Index?
     var body: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
             ForEach(items) { i in
-                if i.id == "hrv" {
-                    Button { showHRV = true } label: { IndexTile(i: i, tappable: true) }.buttonStyle(.plain)
-                        .accessibilityHint("Opens the detailed HRV chart")
+                if m.hasDetail(i.id) {
+                    Button { open = i } label: { IndexTile(i: i, tappable: true) }.buttonStyle(.plain)
+                        .accessibilityHint("Opens the detailed chart")
                 } else { IndexTile(i: i) }
             }
         }
-        .sheet(isPresented: $showHRV) { HRVDetailView(m: m) }
+        .sheet(item: $open) { i in
+            MetricDetailView(color: Self.color(i.id), status: (i.word.prefix(1).uppercased() + i.word.dropFirst(), Theme.state(i.state)),
+                             info: .health(i.id)) { m.detail(i.id, days: $0) }
+        }
+    }
+
+    static func color(_ id: String) -> Color {
+        switch id {
+        case "rhr": HealthPalette.color(.restingHR)
+        case "hrv": HealthPalette.color(.hrv)
+        case "sleep": HealthPalette.color(.sleep)
+        case "steps7": HealthPalette.steps
+        case "workouts": HealthPalette.exercise
+        default: HealthPalette.active
+        }
     }
 }
 
