@@ -604,7 +604,36 @@ document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showTab
 $('range').onchange = e => { rangeDays = +e.target.value; renderCharts(); };
 
 /* ---------------- data ---------------- */
-async function load() { S = await (await fetch('/api/state')).json(); renderAll(); }
+/* A restart of the server (it happens) or a dropped connection must not leave a silently stale page or an unhandled
+   promise rejection: show a banner, keep what is on screen, and retry until the server answers again. */
+let loadRetry = null;
+function setOffline(off) {
+  let b = $('offline');
+  if (!b && off) {
+    b = document.createElement('div'); b.id = 'offline'; b.setAttribute('role', 'status');
+    b.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:50;padding:8px 14px;border-radius:999px;background:var(--surface);color:var(--bad);border:1px solid var(--border);box-shadow:var(--shadow);font-size:13px';
+    b.textContent = 'Cannot reach the AtomHealth server. Retrying…'; document.body.append(b);
+  }
+  if (b) b.hidden = !off;
+}
+async function load() {
+  clearTimeout(loadRetry);
+  try {
+    const r = await fetch('/api/state');
+    if (!r.ok) throw new Error('state ' + r.status);
+    S = await r.json();
+  } catch (e) { setOffline(true); loadRetry = setTimeout(load, 5000); return; }
+  setOffline(false); renderAll();
+}
+/* Write requests: report a failure instead of reloading as if it had worked. */
+async function send(url, init, what) {
+  try {
+    const r = await fetch(url, init);
+    if (r.ok) return r;
+    alert(`${what} failed: ` + ((await r.text()) || r.status).slice(0, 200));
+  } catch (e) { alert(`${what} failed: the server cannot be reached.`); }
+  return null;
+}
 function renderAll() {
   renderLive(S.live); renderActivity(); renderActCard(); renderKpis(); renderGauges(); renderGoal(); renderStats(); renderAnalysis(); renderNutrition(); renderHist(); renderMeals(); renderToday(); renderCoach(); fillSettings(); renderCharts();
   if ($('md').open) renderMd();
@@ -882,7 +911,7 @@ function renderNutrition() {
   </div>`;
 }
 NKEYS.forEach(k => $('n_' + k).onchange = async () => {
-  await fetch('/api/profile', { method: 'POST', body: JSON.stringify({ [k]: $('n_' + k).value }) }); load();
+  await send('/api/profile', { method: 'POST', body: JSON.stringify({ [k]: $('n_' + k).value }) }, 'Saving'); load();
 });
 
 /* ---------------- activity (Apple Health) ---------------- */
@@ -1501,17 +1530,21 @@ function renderMeals() {
       `<td><button class="link" onclick="delMeal(${m.id})" aria-label="Delete meal">Delete</button></td></tr>`).join('') + '</tbody></table>'
     : `<div class="empty">${all.length ? 'No meals match the filters.' : 'No meals yet. Send a photo of your meal to the Telegram bot.'}</div>`;
 }
-async function delMeal(id) { if (confirm('Delete this meal?')) { await fetch('/api/food/' + id + '/status', { method: 'POST', body: JSON.stringify({ status: 'discarded' }) }); load(); } }
-async function del(id) { if (confirm('Delete this reading?')) { await fetch('/api/readings/' + id, { method: 'DELETE' }); load(); } }
+async function delMeal(id) { if (confirm('Delete this meal?')) { await send('/api/food/' + id + '/status', { method: 'POST', body: JSON.stringify({ status: 'discarded' }) }, 'Deleting the meal'); load(); } }
+async function del(id) { if (confirm('Delete this reading?')) { await send('/api/readings/' + id, { method: 'DELETE' }, 'Deleting the reading'); load(); } }
 $('addBtn').onclick = async () => {
   const w = $('mw').value, t = $('mt').value; if (!w) return;
-  const r = await fetch('/api/readings', { method: 'POST', body: JSON.stringify({ weight: w, ts: t || undefined }) });
-  if (r.ok) { $('mw').value = ''; load(); } else alert(await r.text());
+  const r = await send('/api/readings', { method: 'POST', body: JSON.stringify({ weight: w, ts: t || undefined }) }, 'Adding the reading');
+  if (r) { $('mw').value = ''; load(); }
 };
 $('impFile').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
-  const r = await fetch('/api/import', { method: 'POST', body: await f.text() });
-  $('impMsg').textContent = r.ok ? (j => `Added ${j.added}, skipped ${j.skipped}`)(await r.json()) : 'Import failed: ' + await r.text();
+  let msg;
+  try {
+    const r = await fetch('/api/import', { method: 'POST', body: await f.text() });
+    msg = r.ok ? (j => `Added ${j.added}, skipped ${j.skipped}`)(await r.json()) : 'Import failed: ' + await r.text();
+  } catch (err) { msg = 'Import failed: the server cannot be reached.'; }
+  $('impMsg').textContent = msg;
   e.target.value = ''; load();
 };
 
@@ -1599,7 +1632,7 @@ function fillSettings() {
 }
 $('saveProfile').onclick = async () => {
   const body = {}; for (const k of PKEYS) body[k] = $('p_' + k).value;
-  await fetch('/api/profile', { method: 'POST', body: JSON.stringify(body) });
+  if (!await send('/api/profile', { method: 'POST', body: JSON.stringify(body) }, 'Saving')) return;
   $('saved').textContent = 'Saved ✓'; setTimeout(() => $('saved').textContent = '', 2200); load();
 };
 
@@ -1608,8 +1641,9 @@ $('saveProfile').onclick = async () => {
 let CFG = null;
 const say = (id, text, bad) => { const el = $(id); el.textContent = text || ''; el.className = text ? (bad ? 'msg-bad' : 'msg-ok') : ''; };
 async function post(url, body) {
-  const r = await fetch(url, { method: 'POST', body: JSON.stringify(body || {}) });
-  let j = {}; try { j = await r.json(); } catch (e) {}
+  let r, j = {};
+  try { r = await fetch(url, { method: 'POST', body: JSON.stringify(body || {}) }); } catch (e) { return { ok: false, j: { error: 'The server cannot be reached.' } }; }
+  try { j = await r.json(); } catch (e) {}
   return { ok: r.ok, j };
 }
 async function loadCfg(fill) {
@@ -1744,7 +1778,8 @@ function renderCharts() {
 
 /* ---------------- live stream ---------------- */
 const es = new EventSource('/api/events');
-es.onmessage = e => { const ev = JSON.parse(e.data); if (ev.type === 'advice') { load(); return; } if (S && ev.ble !== undefined) { S.live = ev; renderLive(ev); } if (ev.type === 'saved') load(); };
+es.onopen = () => { if (S) load(); };   // reconnected after a server restart: whatever happened meanwhile is missing
+es.onmessage = e => { let ev; try { ev = JSON.parse(e.data); } catch (err) { return; } if (ev.type === 'advice') { load(); return; } if (S && ev.ble !== undefined) { S.live = ev; renderLive(ev); } if (ev.type === 'saved') load(); };
 
 const TABS = ['overview', 'trends', 'analysis', 'nutrition', 'activity', 'history', 'settings'];
 const fromHash = () => { const h = location.hash.slice(1); return TABS.includes(h) ? h : 'overview'; };

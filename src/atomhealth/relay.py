@@ -30,6 +30,7 @@ AAD_PREFIX = b"atomhealth-v1|"
 PUSH_BATCH = 50          # relay limit
 PULL_PAGE = 20           # a page of photo chunks stays ~1.4 MB: keeps the Worker inside its 10 ms CPU budget
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
+LOG_EVERY = 20           # failures between repeated identical error lines during an outage
 CHAT_BACKOFF_MAX = 30    # seconds: longest wait after a failed cycle while the phone chat is on (someone is waiting)
 log = logging.getLogger(__name__)
 
@@ -144,9 +145,16 @@ class RelayClient:
             h["authorization"] = f"Bearer {self.token}"
         try:
             async with (await self._s()).request(method, self.url + path, headers=h, **kw) as r:
-                body = await r.json(content_type=None) if r.content_length != 0 else {}
+                raw = await r.read()
+                try:
+                    body = json.loads(raw) if raw else {}
+                except ValueError:       # e.g. an HTML 502/524 page from Cloudflare in front of the Worker
+                    body = None
                 if r.status >= 400:
-                    raise RelayError(f"relay answered {r.status}: {body.get('error', '') if isinstance(body, dict) else ''}", r.status)
+                    detail = body.get("error", "") if isinstance(body, dict) else ""
+                    raise RelayError(f"relay answered {r.status}: {detail or r.reason or ''}", r.status)
+                if body is None:
+                    raise RelayError("relay sent an unreadable answer", r.status)
                 return body
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
             raise RelayError(f"relay unreachable: {type(e).__name__}") from e
@@ -180,6 +188,7 @@ class RelayAgent:
         self._session = session
         self._lock = asyncio.Lock()
         self._failures = 0
+        self._last_logged = None
         self.state = {"last_ok": None, "last_error": None, "next_retry": None, "pulled": 0, "pushed": 0, "bad": 0}
 
     def _creds(self):
@@ -320,6 +329,12 @@ class RelayAgent:
         return min(wait, CHAT_BACKOFF_MAX) if self.chat else wait
 
     def _log_error(self, detail):
+        """An outage (Mac offline, DNS down) retries every few seconds for hours: record the first failures, a change
+        of cause, and then only every LOG_EVERY-th, so the log and the sync history stay readable."""
+        quiet = self._failures > 3 and self._failures % LOG_EVERY and detail == self._last_logged
+        self._last_logged = detail
+        if quiet:
+            return
         log.warning("relay cycle failed (%d in a row): %s", self._failures, detail)
         try:
             sync.log(self.db, "cycle", None, 0, "error", detail)
@@ -336,7 +351,10 @@ class RelayAgent:
                 await self.cycle(chat_only=not full)
                 if full:
                     last_full = time.monotonic()
+                if self._failures:
+                    log.info("relay is reachable again after %d failed cycles", self._failures)
                 self._failures = 0
+                self._last_logged = None
                 self.state["next_retry"] = None
                 wait = self.chat_interval if self.chat else self.interval
             except RelayError as e:

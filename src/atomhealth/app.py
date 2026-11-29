@@ -10,6 +10,7 @@ import csv
 import hmac
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -35,6 +36,8 @@ STABLE_SECS = 3.0
 MIN_KG = 20.0
 MAX_JUMP = 0.20  # ignore a reading that differs from the previous one by more than this fraction
 SCAN_STALL_SECS = 120.0  # restart the BLE scan after this long with no advertisements
+SCAN_RESTART_MAX_WAIT = 60  # seconds: longest pause between restarts while the scan stays silent
+log = logging.getLogger("atomhealth")
 
 DEFAULT_PROFILE = {
     "height_cm": 174, "age": 30, "birthdate": None, "sex": "male",
@@ -175,21 +178,28 @@ async def ble_task():
             live["stable"] = True
             last = latest_weight()
             if last and abs(w - last[0]) / last[0] > MAX_JUMP:  # e.g. a bag or a child on the scale
-                print(f"BLE: ignoring implausible reading {w} kg (last {last[0]} kg)", flush=True)
+                log.warning("BLE: ignoring implausible reading %s kg (last %s kg)", w, last[0])
                 publish({"type": "live", **live})
                 return
             rid = add_reading(w, now, imp)
             live["last_saved"] = rid
             publish({"type": "saved", "id": rid, **live})
 
+    stalls = 0  # consecutive silent scans: a scale-less room is fine, a dead radio should not flood the log
     while True:
         try:
             live["ble"] = "scanning"
-            st["any"] = time.time()
+            started = st["any"] = time.time()
             publish({"type": "live", **live})
             async with BleakScanner(cb):
+                heard = False
                 while True:
                     await asyncio.sleep(5)
+                    if not heard and st["any"] > started:
+                        heard = True
+                        if stalls:
+                            log.info("BLE: advertisements are arriving again (after %d silent scans)", stalls)
+                        stalls = 0
                     if live["ts"] and time.time() - live["ts"] > 60 and live["weight"] is not None:
                         live.update(weight=None, stable=False)
                         publish({"type": "live", **live})
@@ -197,11 +207,13 @@ async def ble_task():
                     # long-running scan. Nearby devices normally advertise constantly, so
                     # prolonged total silence means the scan is dead: restart it.
                     if time.time() - st["any"] > SCAN_STALL_SECS:
-                        print(f"BLE: no advertisements for {SCAN_STALL_SECS:.0f}s, restarting scan", flush=True)
+                        stalls += 1
+                        if stalls <= 3 or stalls % 30 == 0:   # first few, then about hourly
+                            log.warning("BLE: no advertisements for %.0fs, restarting scan (%d in a row)", SCAN_STALL_SECS, stalls)
                         live["ble"] = "restarting"
                         publish({"type": "live", **live})
                         break
-            await asyncio.sleep(1)
+            await asyncio.sleep(min(1 + 5 * stalls, SCAN_RESTART_MAX_WAIT))
         except Exception as e:  # Bluetooth off, permission, etc.
             live["ble"] = f"error: {e}"
             publish({"type": "live", **live})
@@ -385,10 +397,12 @@ async def events(request):
         while True:
             try:
                 ev = await asyncio.wait_for(q.get(), 20)
+                if ev is None:       # server shutting down: end the stream so aiohttp can stop promptly
+                    break
                 await resp.write(f"data: {json.dumps(ev)}\n\n".encode())
             except asyncio.TimeoutError:
                 await resp.write(b": ping\n\n")
-    except (ConnectionResetError, asyncio.CancelledError):
+    except ConnectionResetError:     # the browser went away; CancelledError must propagate (swallowing it breaks shutdown)
         pass
     finally:
         subscribers.discard(q)
@@ -758,9 +772,9 @@ async def daily_revalidate_task():
         except asyncio.CancelledError:
             raise
         except LLMError as e:
-            print(f"daily advice revalidation failed, will retry: {e}", flush=True)
-        except Exception as e:
-            print(f"daily advice revalidation error: {e}", flush=True)
+            log.warning("daily advice revalidation failed, will retry: %s", e)
+        except Exception:
+            log.exception("daily advice revalidation error")
 
 
 async def ai_probe_task(chat):
@@ -790,11 +804,18 @@ async def on_start(app):
         live["ble"] = "disabled"
 
 
+async def on_shutdown(app):
+    """Runs before aiohttp waits for open requests: end every dashboard SSE stream (they never finish on their own,
+    which made a SIGTERM hang until aiohttp force-cancelled them with a traceback)."""
+    publish(None)
+
+
 async def on_stop(app):
-    app["revalidate"].cancel()
-    if "relay_task" in app:
-        app["relay_task"].cancel()
-        app["ai_probe"].cancel()
+    tasks = [app[k] for k in ("revalidate", "relay_task", "ai_probe", "ble") if k in app]
+    for t in tasks:
+        t.cancel()
+    # Wait for the cancellations to finish so their `finally` blocks close HTTP sessions (no "Unclosed client session").
+    await asyncio.gather(*tasks, return_exceptions=True)
     await app["bot"].stop()
     await app["phonebot"].stop()
 
@@ -838,6 +859,7 @@ def make_app(lan, no_ble):
         web.get("/api/sync/v1/status", sync_status), web.get("/api/sync/v1/config", sync_config),
     ])
     app.on_startup.append(on_start)
+    app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_stop)
     return app
 
@@ -853,9 +875,12 @@ def main():
     ap.add_argument("--no-ble", action="store_true")
     ap.add_argument("--port", type=int, default=8765)
     a = ap.parse_args()
-    print(startup_banner(a.port), flush=True)
+    # Timestamps matter: stdout/stderr go to data/server.log (launchd) and used to carry none, so outages could not
+    # be placed in time. access_log is off: the SSE stream and phone polling would bury everything else.
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    log.info(startup_banner(a.port))
     web.run_app(make_app(a.lan, a.no_ble), host="0.0.0.0" if a.lan else "127.0.0.1",
-                port=a.port, print=None)
+                port=a.port, print=None, access_log=None, shutdown_timeout=5)
 
 
 if __name__ == "__main__":

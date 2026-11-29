@@ -1,7 +1,7 @@
 import asyncio
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from aiohttp import web
@@ -261,12 +261,21 @@ def test_bot_meal_message_has_advice_button_and_tip_callback(fake_report):
     assert "Advice for this meal" in bot.api.of("editMessageText")[-1]["text"]
 
 
+def _weekday_now():
+    """(now as a datetime, days_ago of that day): the latest non-Sunday, so the tests do not depend on the weekday they run."""
+    now = datetime.fromtimestamp(NOW).replace(hour=23, minute=0, second=0, microsecond=0)
+    ago = 1 if now.weekday() == 6 else 0
+    return now - timedelta(days=ago), ago
+
+
 def test_scheduled_summary_sends_once_per_day_and_weekly_on_sunday(fake_report):
+    wk, ago = _weekday_now()
+
     async def go():
         bot, _ = _bot(summary_time="00:00")
-        add_meal(0, 700)
-        bot._scheduled()
-        bot._scheduled()                                   # same day: nothing more
+        add_meal(ago, 700)
+        bot._scheduled(now=wk)
+        bot._scheduled(now=wk)                             # same day: nothing more
         await asyncio.gather(*bot._tasks)
         appmod.db.execute("DELETE FROM kv WHERE k='tg_last_summary'")
         appmod.db.commit()
@@ -281,16 +290,18 @@ def test_scheduled_summary_sends_once_per_day_and_weekly_on_sunday(fake_report):
 
 
 def test_scheduled_summary_respects_time_switch_and_empty_days(fake_report):
+    wk, ago = _weekday_now()
+
     async def go():
         bot, _ = _bot(summary_time="23:59")
-        add_meal(0, 700)
+        add_meal(ago, 700)
         bot._scheduled(now=datetime(2026, 11, 11, 20, 0))       # too early
         off, _ = _bot(daily_summary=False, summary_time="00:00")
-        off._scheduled()
+        off._scheduled(now=wk)
         quiet, _ = _bot(summary_time="00:00")                   # nothing logged today -> silent, but marked
         appmod.db.execute("DELETE FROM meals")
         appmod.db.commit()
-        quiet._scheduled()
+        quiet._scheduled(now=wk)
         await asyncio.gather(*bot._tasks, *off._tasks, *quiet._tasks)
         return quiet
     quiet = asyncio.run(go())

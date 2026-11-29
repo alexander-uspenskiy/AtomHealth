@@ -70,7 +70,19 @@ public struct RelayClient: Sendable {
             }
             return data
         } catch let e as RelayError { throw e }
-        catch { throw RelayError(message: "relay unreachable", status: nil) }
+        catch {
+            // Say why (offline / DNS / timeout), as the Mac agent does: "relay unreachable" alone hid the cause.
+            let reason: String
+            switch (error as? URLError)?.code {
+            case .notConnectedToInternet?, .dataNotAllowed?: reason = "offline"
+            case .cannotFindHost?, .dnsLookupFailed?: reason = "DNS"
+            case .timedOut?: reason = "timeout"
+            case .networkConnectionLost?: reason = "connection lost"
+            case .secureConnectionFailed?, .serverCertificateUntrusted?: reason = "TLS"
+            default: reason = (error as? URLError) != nil ? "network error" : "bad response"
+            }
+            throw RelayError(message: "relay unreachable: \(reason)", status: nil)
+        }
     }
 
     /// Batches stay under the relay's 50-record and ~1 MB body limits (a photo chunk is ~70 KB sealed).

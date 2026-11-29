@@ -271,3 +271,45 @@ def test_dashboard_snapshot_content_and_size():
     assert len(big["readings"]) <= appmod.SNAPSHOT_MAX_READINGS
     assert all(r["ts"] >= latest - appmod.SNAPSHOT_DAYS * 86400 for r in big["readings"])
     assert big["first"]["ts"] < big["readings"][0]["ts"]  # the very first reading still anchors the goal progress
+
+
+# ---------- log flood during an outage ----------
+def test_outage_logs_first_failures_then_collapses_repeats(caplog):
+    a = relay.RelayAgent(db, appmod.kv_get, appmod.kv_set, secret_store=MemSecrets())
+    caplog.set_level("INFO", logger="atomhealth.relay")
+    for n in range(1, 101):                              # 100 identical DNS failures in a row
+        a._failures = n
+        a._log_error("relay unreachable: ClientConnectorDNSError")
+    lines = [r.getMessage() for r in caplog.records if "relay cycle failed" in r.getMessage()]
+    assert [l.split("(")[1].split(" ")[0] for l in lines] == ["1", "2", "3", "20", "40", "60", "80", "100"]
+    a._failures = 101
+    a._log_error("relay unreachable: TimeoutError")      # a different cause is always worth a line
+    assert "TimeoutError" in caplog.records[-1].getMessage()
+    rows = db.execute("SELECT COUNT(*) FROM sync_log WHERE status='error' AND detail LIKE 'relay unreachable%'").fetchone()[0]
+    assert rows <= 9 + 1                                  # the history table is throttled the same way
+
+
+def test_non_json_error_page_becomes_a_relay_error_with_its_status():
+    async def go():
+        async def bad_gateway(request):
+            return web.Response(status=502, text="<html>Bad gateway</html>", content_type="text/html")
+        async def ok_html(request):
+            return web.Response(status=200, text="<html>oops</html>", content_type="text/html")
+        app = web.Application()
+        app.router.add_get("/v1/pull", bad_gateway)
+        app.router.add_post("/v1/ack", ok_html)
+        srv = TestServer(app)
+        await srv.start_server()
+        c = relay.RelayClient(str(srv.make_url("")).rstrip("/"), "t.t")
+        try:
+            with pytest.raises(relay.RelayError) as e1:
+                await c.pull(0)
+            with pytest.raises(relay.RelayError) as e2:
+                await c.ack(1)
+            return e1.value, e2.value
+        finally:
+            await c.close()
+            await srv.close()
+    e1, e2 = asyncio.run(go())
+    assert e1.status == 502 and "502" in str(e1)
+    assert "unreadable" in str(e2)                        # was an uncaught JSONDecodeError (unexpected-error backoff)
