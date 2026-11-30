@@ -56,6 +56,7 @@ body { margin:0; background:var(--bg); color:var(--text);
 .dot { width:8px; height:8px; border-radius:50%; background:var(--muted); }
 .dot.ok { background:var(--good); box-shadow:0 0 0 3px color-mix(in srgb,var(--good) 25%,transparent); animation:pulse 2s infinite; }
 .dot.err { background:var(--bad); }
+.dot.warn { background:var(--z4); }
 @keyframes pulse { 50% { box-shadow:0 0 0 6px transparent; } }
 .seg { display:flex; background:var(--surface2); border:1px solid var(--border); border-radius:9px; padding:2px; }
 .seg button { background:none; border:0; color:var(--muted); width:30px; height:26px; border-radius:7px; cursor:pointer; display:grid; place-items:center; }
@@ -639,10 +640,14 @@ function renderAll() {
   if ($('md').open) renderMd();
 }
 
+const SCALE_QUIET_SECS = 2 * 3600;   // the scale is "silent" after this long without any advertisement
 function renderLive(l) {
   const ok = l.ble === 'scanning';
-  $('dot').className = 'dot ' + (ok ? 'ok' : l.ble.startsWith('error') ? 'err' : '');
-  $('ble').textContent = ok ? 'Scale listening' : l.ble === 'disabled' ? 'Scale off' : l.ble;
+  // Bluetooth can be fine while the scale itself is asleep, flat or out of range: say so instead of "listening".
+  const heard = l.ts || (S && S.readings.length ? S.readings[S.readings.length - 1].ts : 0);
+  const quiet = ok && heard && Date.now() / 1000 - heard > SCALE_QUIET_SECS;
+  $('dot').className = 'dot ' + (quiet ? 'warn' : ok ? 'ok' : l.ble.startsWith('error') ? 'err' : '');
+  $('ble').textContent = quiet ? 'No scale signal' : ok ? 'Scale listening' : l.ble === 'disabled' ? 'Scale off' : l.ble;
   const box = $('live'); box.classList.toggle('measuring', l.weight != null && !l.stable);
   if (l.weight != null) {
     $('liveNum').textContent = l.weight.toFixed(2); $('liveUnit').textContent = 'kg';
@@ -651,7 +656,8 @@ function renderLive(l) {
   } else {
     $('liveNum').textContent = '—'; $('liveUnit').textContent = '';
     $('liveLbl').textContent = ok ? 'Ready' : 'Scale not connected';
-    $('liveSub').textContent = ok ? 'Step on the scale to measure.' : 'Check Bluetooth and that the scale app is closed.';
+    $('liveSub').textContent = quiet ? `Last heard from the scale ${ago(heard)}. If you weighed in, check its battery and that it is in range.`
+      : ok ? 'Step on the scale to measure.' : 'Check Bluetooth and that the scale app is closed.';
   }
 }
 
@@ -1709,6 +1715,7 @@ $('aiTest').onclick = async () => {
   say('aiMsg', !r.model_found ? `Reachable, but model not listed (available: ${r.models.join(', ') || 'none'})`
     : r.vision === false ? 'Reachable, but this model does not accept images' : 'Connected ✓' + (r.vision ? ' (vision supported)' : ''), !r.model_found || r.vision === false);
 };
+setInterval(() => { if (S && !document.hidden) renderLive(S.live); }, 60000);   // keeps "last heard … ago" current
 setInterval(() => { if (!$('v-settings').hidden && !document.hidden) loadCfg(false); }, 5000);
 
 /* ---------------- charts ---------------- */
