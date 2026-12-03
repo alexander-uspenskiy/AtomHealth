@@ -19,6 +19,15 @@ import Testing
         #expect(try HealthSummaryTests.math().detail("workouts", days: 30)?.title == "Exercise minutes")
     }
 
+    @Test func trendAndMedian() {
+        #expect(MetricDetail.median([3, 1, 2]) == 2 && MetricDetail.median([1, 2, 3, 10]) == 2.5 && MetricDetail.median([]) == nil)
+        let t0 = Date(timeIntervalSince1970: 0)
+        let pts = (0..<5).map { MetricDetail.Point(date: t0.addingTimeInterval(Double($0) * 86_400), value: 80 - 0.5 * Double($0)) }
+        let f = MetricDetail.fit(pts)
+        #expect(abs((f?.perDay ?? 0) + 0.5) < 1e-9 && abs((f?.last.value ?? 0) - 78) < 1e-9)
+        #expect(MetricDetail.fit(Array(pts.prefix(2))) == nil)
+    }
+
     @Test func tilesWithoutHistoryHaveNoDetail() throws {
         let m = try HealthSummaryTests.math()
         #expect(!m.hasDetail("vo2") && m.detail("vo2", days: 30) == nil)

@@ -752,6 +752,15 @@ function renderGauges() {
 }
 
 /* ---------------- goals ---------------- */
+// least-squares line through the non-null values of an evenly spaced series: {a, b} with y = a + b*i, or null
+function fitLine(vals, xs) {
+  const p = []; vals.forEach((v, i) => { if (v != null) p.push([xs ? xs[i] : i, v]); });
+  if (p.length < 3 || p[p.length - 1][0] === p[0][0]) return null;
+  const mx = mean(p.map(q => q[0])), my = mean(p.map(q => q[1]));
+  let n = 0, d = 0; p.forEach(([x, y]) => { n += (x - mx) * (y - my); d += (x - mx) ** 2; });
+  return d ? { a: my - n / d * mx, b: n / d } : null;
+}
+const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
 function slope(R, key, days) {
   const now = R[R.length - 1].ts, pts = R.filter(r => r.ts >= now - days * DAY && r[key] != null);
   if (pts.length < 3 || pts[pts.length - 1].ts - pts[0].ts < 2 * DAY) return null;
@@ -1090,14 +1099,16 @@ function renderTrend() {
   $('trChips').querySelectorAll('button').forEach(b => b.onclick = () => { trMetric = b.dataset.m; renderTrend(); });
   const m = TR[trMetric], pts = trendSeries(trMetric), vals = pts.filter(p => p.y != null);
   const done = trMetric === 'weight' || trMetric === 'fat' ? vals : vals.filter(p => p.x !== A().today);
+  const xs = pts.map(p => keyDate(p.x).getTime() / 864e5), fit = m.line ? fitLine(pts.map(p => p.y), xs) : null;
   const avg = mean(done.map(p => p.y)), latest = vals.length ? vals[vals.length - 1].y : null;
   const chg = m.line && vals.length >= 2 ? vals[vals.length - 1].y - vals[0].y : null;
   $('trSum').innerHTML = latest == null ? `No ${m.title.toLowerCase()} data in this period.` :
     `<span><b>${m.dp ? fmt(latest, m.dp) : int(latest)}<small>${m.unit}</small></b> latest</span>` +
-    (m.line ? (chg != null ? `<span>${sgn(chg, m.dp)} ${m.unit} over the period</span>` : '') : (avg != null ? `<span>average ${int(avg)} ${m.unit} a day${m.goal ? ' · goal ' + int(m.goal) : ''}</span>` : ''));
+    (m.line ? (chg != null ? `<span>${sgn(chg, m.dp)} ${m.unit} over the period</span>` : '') + (fit && trDays >= 7 ? `<span>trend ${sgn(fit.b * 7, m.dp + 1)} ${m.unit}/week</span>` : '') + (vals.length >= 3 ? `<span>avg ${fmt(avg, m.dp)} · median ${fmt(median(vals.map(p => p.y)), m.dp)}</span>` : '') : (avg != null ? `<span>average ${int(avg)} ${m.unit} a day${m.goal ? ' · goal ' + int(m.goal) : ''}</span>` : ''));
   const col = m.color(), txt = css('--muted'), grid = css('--border');
   if (charts.cTrend) charts.cTrend.destroy();
   const ds = [{ type: m.line ? 'line' : 'bar', label: m.title, data: pts.map(p => p.y), borderColor: col, backgroundColor: m.line ? col : col, borderRadius: 2, borderWidth: 2.2, pointRadius: m.line ? 3 : 0, tension: .25, spanGaps: true }];
+  if (fit) ds.push({ type: 'line', label: 'Trend', data: xs.map(x => fit.a + fit.b * x), borderColor: css('--z5'), borderDash: [8, 4], borderWidth: 2, pointRadius: 0 });
   if (m.goal) ds.push({ type: 'line', label: 'Goal', data: pts.map(() => m.goal), borderColor: css('--z4'), borderDash: [6, 5], borderWidth: 1.8, pointRadius: 0 });
   charts.cTrend = new Chart($('cTrend'), {
     data: { labels: pts.map(p => p.x), datasets: ds },
@@ -1230,24 +1241,27 @@ function renderDetail(key, n, ids) {
   const roll = vals.map((v, i) => { if (v == null) return null; const w = []; for (let j = i; j >= 0 && w.length < 7; j--) if (vals[j] != null) w.push(vals[j]); return w.length >= 3 ? mean(w) : null; });
   let lo = null, hi = null;
   if (!m.bars && done.length >= 5) { const sd = Math.sqrt(done.reduce((a, v) => a + (v - mu) ** 2, 0) / (done.length - 1)); lo = mu - .75 * sd; hi = mu + .75 * sd; }
+  const med = median(done), fit = m.bars ? null : fitLine(vals), perWeek = fit ? fit.b * 7 : null;
   $(ids.sub).textContent = `${m.src} · last ${n === 365 ? 'year' : n + ' days'}`;
   $(ids.sum).innerHTML = latest == null ? `<span class="muted">No ${m.title.toLowerCase()} data yet.</span>` :
     `<span><b>${f(latest)}<small>${m.unit}</small></b> ${when}</span>${mdStatus(key, latest, base)}`;
   const u = m.unit ? ' ' + m.unit : '';
-  $(ids.stats).innerHTML = [['Average', mu], ['Lowest', done.length ? Math.min(...done) : null], ['Highest', vals.some(v => v != null) ? Math.max(...vals.filter(v => v != null)) : null], [baseLabel, base]]
-    .map(([l, v]) => `<div>${l}<b>${v == null ? '—' : f(v) + u}</b></div>`).join('');
+  $(ids.stats).innerHTML = [['Average', mu], ['Median', med], ['Lowest', done.length ? Math.min(...done) : null], ['Highest', vals.some(v => v != null) ? Math.max(...vals.filter(v => v != null)) : null], [baseLabel, base]]
+    .map(([l, v]) => `<div>${l}<b>${v == null ? '—' : f(v) + u}</b></div>`).join('') +
+    (perWeek != null ? `<div>Trend<b>${sgn(perWeek, m.dp + 1)}${u}/week</b></div>` : '');
   const col = css(m.color), acc = css('--accent'), txt = css('--muted'), grid = css('--border');
   if (charts[ids.chart]) charts[ids.chart].destroy();
   const ds = [];
   if (lo != null) {
     ds.push({ type: 'line', label: '_lo', data: keys.map(() => lo), borderWidth: 0, pointRadius: 0, fill: false, order: 5 });
-    ds.push({ type: 'line', label: 'Your normal range', data: keys.map(() => hi), borderWidth: 0, pointRadius: 0, backgroundColor: col + '22', fill: '-1', order: 5 });
+    ds.push({ type: 'line', label: 'Your normal range', data: keys.map(() => hi), borderWidth: 0, pointRadius: 0, backgroundColor: col + '12', fill: '-1', order: 5 });
   }
   if (base != null) ds.push({ type: 'line', label: baseLabel, data: keys.map(() => base), borderColor: txt, borderDash: [6, 5], borderWidth: 1.6, pointRadius: 0, order: 3 });
   if (goal != null) ds.push({ type: 'line', label: m.goalLabel ? m.goalLabel() : 'Goal', data: keys.map(() => goal), borderColor: css('--good'), borderDash: [2, 4], borderWidth: 1.8, pointRadius: 0, order: 3 });
   const pointName = m.r ? 'Readings' : 'Daily';
   ds.push(m.bars ? { type: 'bar', label: pointName, data: vals, backgroundColor: col + 'b3', borderRadius: 2, order: 4 }
     : { type: 'line', label: pointName, data: vals, borderColor: col + 'aa', backgroundColor: col, borderWidth: 1.6, pointRadius: m.r ? (n > 90 ? 1.5 : 3) : n > 90 ? 0 : n > 30 ? 2 : 3.5, tension: .3, spanGaps: true, order: 2 });
+  if (fit) ds.push({ type: 'line', label: 'Trend', data: vals.map((_, i) => fit.a + fit.b * i), borderColor: css('--z5'), borderDash: [8, 4], borderWidth: 2, pointRadius: 0, order: 1 });
   if (roll.some(v => v != null)) ds.push({ type: 'line', label: m.bars ? 'Rolling average' : '7-reading average', data: roll, borderColor: acc, backgroundColor: acc, borderWidth: 3, pointRadius: 0, tension: .3, spanGaps: true, order: 1 });
   charts[ids.chart] = new Chart($(ids.chart), {
     data: { labels: keys, datasets: ds },
@@ -1259,7 +1273,7 @@ function renderDetail(key, n, ids) {
       scales: { x: { grid: { display: false }, border: { display: false }, ticks: { color: txt, maxTicksLimit: 8, maxRotation: 0, callback(v) { return fday(this.getLabelForValue(v)); } } },
         y: { beginAtZero: !!m.bars, grid: { color: grid }, border: { display: false }, ticks: { color: txt, callback: v => v.toLocaleString() } } } },
   });
-  return { bars: !!m.bars, r: !!m.r, band: lo != null, base: base != null, baseLabel, goal: goal != null };
+  return { bars: !!m.bars, r: !!m.r, trend: !!fit, band: lo != null, base: base != null, baseLabel, goal: goal != null };
 }
 const MD_INFO = {
   hrv: { what: 'HRV', about: ['Your heartbeat is not a metronome. The time between beats varies by a few milliseconds, and heart rate variability (HRV) measures how much. Apple Health records it as SDNN, the spread of those gaps, in milliseconds.', 'Higher usually means your nervous system is relaxed and recovered; lower means it is under load from hard training, stress, illness, alcohol or short sleep.'],
@@ -1295,6 +1309,7 @@ function mdInfoHtml(key, r) {
   const i = MD_INFO[key], li = a => '<ul>' + a.map(x => `<li>${x}</li>`).join('') + '</ul>', how = [];
   how.push(r.bars ? 'Bars are daily totals; the thick line is the rolling average of the last 7 days. Today\'s bar is still filling in, so the average and lowest value leave it out.'
     : `Dots are ${r.r ? 'your readings' : 'daily values'}; the thick line smooths them over 7 readings.`);
+  if (r.trend) how.push('The dashed coloured line is the straight-line trend through the period; the Trend figure is how much it moves per week. The median is the middle value, less swayed by one odd day than the average.');
   if (r.band) how.push('The shaded band is your own normal range (average ± 0.75 standard deviations). Inside it is ordinary day-to-day noise.');
   if (r.base) how.push(r.baseLabel === 'Plan' ? 'The dashed line is the daily deficit or surplus your Nutrition plan aims for.' : r.baseLabel === 'Plan estimate' ? 'The dashed line is the maintenance burn your Nutrition plan estimates.' : `The dashed line is your ${r.baseLabel}, the same one the tile compares against.`);
   if (r.goal) how.push('The green dotted line is your goal.');

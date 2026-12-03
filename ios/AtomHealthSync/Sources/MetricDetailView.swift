@@ -91,6 +91,12 @@ struct MetricDetailView: View {
                 PointMark(x: .value("Day", p.date), y: .value(d.title, p.value)).foregroundStyle(color).symbolSize(d.points.count > 40 ? 10 : 28)
             }
         }
+        if d.trend.count == 2 {
+            ForEach(d.trend) { p in
+                LineMark(x: .value("Day", p.date), y: .value(d.title, p.value), series: .value("S", "trend"))
+                    .foregroundStyle(Theme.zone("z5")).lineStyle(StrokeStyle(lineWidth: 2, dash: [8, 4]))
+            }
+        }
         ForEach(d.rolling) { p in
             LineMark(x: .value("Day", p.date), y: .value(d.title, p.value), series: .value("S", "avg"))
                 .foregroundStyle(Theme.accent).lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round)).interpolationMethod(.monotone)
@@ -98,7 +104,7 @@ struct MetricDetailView: View {
     }
 
     private func chart(_ d: MetricDetail) -> some View {
-        let vals = d.points.map(\.value) + [d.normalLow, d.normalHigh, d.baseline, d.goal].compactMap { $0 }
+        let vals = d.points.map(\.value) + d.trend.map(\.value) + [d.normalLow, d.normalHigh, d.baseline, d.goal].compactMap { $0 }
         var lo = vals.min() ?? 0, hi = vals.max() ?? 1
         if d.isBars { lo = Swift.min(lo, 0); hi = Swift.max(hi, 0) }             // bars stand on zero
         let pad = Swift.max((hi - lo) * 0.12, d.decimals > 0 ? 0.5 : 2)
@@ -112,6 +118,7 @@ struct MetricDetailView: View {
         HStack(spacing: 12) {
             key(color, info.pointName)
             if !d.rolling.isEmpty { key(Theme.accent, d.isBars ? "Rolling average" : "7-reading average") }
+            if d.trend.count == 2 { key(Theme.zone("z5"), "Trend") }
             if d.normalLow != nil { key(color.opacity(0.3), "Your normal range") }
             if d.baseline != nil { key(.secondary, d.baselineLabel) }
             if d.goal != nil { key(Theme.good, "Goal") }
@@ -126,16 +133,20 @@ struct MetricDetailView: View {
     private func stats(_ d: MetricDetail) -> some View {
         Card(title: "This period") {
             HStack(alignment: .top) {
-                stat("Average", d.average, d); stat("Lowest", d.min, d); stat("Highest", d.max, d)
+                stat("Average", d.average, d); stat("Median", d.median, d); stat("Lowest", d.min, d); stat("Highest", d.max, d)
+            }
+            HStack(alignment: .top) {
                 stat(d.baselineLabel.prefix(1).uppercased() + d.baselineLabel.dropFirst(), d.baseline, d)
+                if let w = d.perWeek { stat("Trend", w, d, suffix: "/week", signed: true) } else { Spacer().frame(maxWidth: .infinity) }
+                Spacer().frame(maxWidth: .infinity); Spacer().frame(maxWidth: .infinity)
             }
         }
     }
 
-    private func stat(_ t: String, _ v: Double?, _ d: MetricDetail) -> some View {
+    private func stat(_ t: String, _ v: Double?, _ d: MetricDetail, suffix: String = "", signed: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(t).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-            Text(v.map { "\(value($0, d))\(d.unit.isEmpty ? "" : " \(d.unit)")" } ?? "—")
+            Text(v.map { "\(signed ? Fmt.signed($0, d.decimals + 1) : value($0, d))\(d.unit.isEmpty ? "" : " \(d.unit)")\(suffix)" } ?? "—")
                 .font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -148,6 +159,7 @@ struct MetricDetailView: View {
         } else {
             out.append("• Dots are \(info.pointName.lowercased()); the thick line smooths them over 7 readings.")
         }
+        if d?.trend.count == 2 { out.append("• The dashed orange line is the straight-line trend through the period; Trend is how much it moves per week. The median is the middle value, less swayed by one odd day than the average.") }
         if d?.normalLow != nil { out.append("• The shaded band is your own normal range (average ± 0.75 standard deviations). Inside it is ordinary day-to-day noise.") }
         if let d, d.baseline != nil { out.append("• The dashed line is \(d.baselineLabel == "Plan" ? "the daily deficit or surplus your plan on the Mac aims for" : "your \(d.baselineLabel), the same one the Overview tile compares against").") }
         if let d, d.goal != nil { out.append("• The green dotted line is your goal.") }

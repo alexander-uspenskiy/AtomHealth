@@ -14,7 +14,10 @@ public struct MetricDetail: Sendable {
     public var baseline: Double?, baselineLabel: String
     public var goal: Double?, goalLabel: String?
     public var normalLow: Double?, normalHigh: Double?   // lines only: period mean ± 0.75 SD, from 5 readings
-    public var latest: Double?, min: Double?, max: Double?, average: Double?
+    public var latest: Double?, min: Double?, max: Double?, average: Double?, median: Double?
+    /// Lines only: the least-squares straight line through the period (its two end points) and how far it moves per week.
+    public var trend: [Point] = []
+    public var perWeek: Double?
     /// The range picker's choices, in days: what the phone actually holds for this metric.
     public var ranges: [Int]
 
@@ -36,7 +39,32 @@ public struct MetricDetail: Sendable {
             let sd = (done.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(done.count - 1)).squareRoot()
             normalLow = mean - 0.75 * sd; normalHigh = mean + 0.75 * sd
         }
+        median = Self.median(done)
+        if !isBars, let fit = Self.fit(points.filter { $0.date != partial }) {
+            trend = [Point(date: fit.first.date, value: fit.first.value), Point(date: fit.last.date, value: fit.last.value)]
+            perWeek = fit.perDay * 7
+        }
         latest = vals.last; min = done.min(); max = vals.max(); average = mean      // today's steps can only grow, so its max stands
+    }
+}
+
+extension MetricDetail {
+    static func median(_ v: [Double]) -> Double? {
+        guard !v.isEmpty else { return nil }
+        let s = v.sorted(), h = s.count / 2
+        return s.count % 2 == 1 ? s[h] : (s[h - 1] + s[h]) / 2
+    }
+
+    /// Least-squares line over time (days), needing 3 readings spread over at least 2 days.
+    static func fit(_ pts: [Point]) -> (first: Point, last: Point, perDay: Double)? {
+        guard pts.count >= 3, let f = pts.first, let l = pts.last, l.date.timeIntervalSince(f.date) >= 2 * 86_400 else { return nil }
+        let x = pts.map { $0.date.timeIntervalSince(f.date) / 86_400 }, y = pts.map(\.value)
+        let mx = x.reduce(0, +) / Double(x.count), my = y.reduce(0, +) / Double(y.count)
+        var n = 0.0, d = 0.0
+        for i in x.indices { n += (x[i] - mx) * (y[i] - my); d += (x[i] - mx) * (x[i] - mx) }
+        guard d > 0 else { return nil }
+        let b = n / d, a = my - b * mx
+        return (Point(date: f.date, value: a), Point(date: l.date, value: a + b * x[x.count - 1]), b)
     }
 }
 
