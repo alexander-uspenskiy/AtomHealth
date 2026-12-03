@@ -25,6 +25,7 @@ ALBUM_WAIT = 1.5          # seconds to collect the photos of one Telegram album
 MAX_FILE = 15 * 1024 * 1024
 POLL_TIMEOUT = 25
 SWEEP_EVERY = 15
+EDIT_WAIT = 600           # seconds after tapping ✏️ Edit during which the next text message corrects that meal
 
 HELP = ("<b>AtomHealth food bot</b>\n"
         "📸 Send a photo of your meal (add a caption like “200 g rice, homemade” for accuracy).\n"
@@ -34,7 +35,8 @@ HELP = ("<b>AtomHealth food bot</b>\n"
         "“the rice was 150 g”, “what should I eat for dinner?”.\n\n"
         "/today – today's dishes with kcal, calculation, statistics and the day's advice\n"
         "/history – meals of the last 12 hours\n"
-        "/edit <#> <what it really was> – correct a meal (last 12 h)\n"
+        "✏️ Tap Edit on a meal, then say what it really was – correct that meal (last 12 h)\n"
+        "/edit <#> <what it really was> – the same by meal number\n"
         "/delete <#> – delete a meal (last 12 h)\n"
         "/advice – coaching tip for today\n"
         "/week – weekly review and calorie-target check\n"
@@ -88,8 +90,8 @@ def kcal_fmt(v):
     return f"{v:,.0f}"
 
 
-def render_meal(analysis, status, day_kcal, target):
-    """HTML message for a meal. day_kcal = today's total including this meal."""
+def render_meal(analysis, status, day_kcal, target, bar=False):
+    """HTML message for a meal. day_kcal = today's total including this meal. bar = add the text bar (Telegram)."""
     t = analysis["totals"]
     mt = analysis["meal_type"]
     head = f"🍽 <b>{esc(mt.capitalize() if mt != 'unknown' else 'Meal')}</b> · <b>{kcal_fmt(t['kcal'])} kcal</b>"
@@ -105,10 +107,11 @@ def render_meal(analysis, status, day_kcal, target):
     day = f"Today: {kcal_fmt(day_kcal)}"
     if target:
         left = target - day_kcal
-        day += f" / {kcal_fmt(target)} kcal ({kcal_fmt(abs(left))} {'left' if left >= 0 else 'over'})"
+        day += (f" / {kcal_fmt(target)} kcal ({kcal_fmt(abs(left))} {'left' if left >= 0 else 'over'}) "
+                + visuals.SIGN[visuals.status_for(day_kcal, target)])
     else:
         day += " kcal"
-    lines += ["", day]
+    lines += ["", day] + ([visuals.text_bar(day_kcal, target, visuals.status_for(day_kcal, target))] if bar and target else [])
     if status == "pending":
         lines += ["", "➕ Add photos or a note (e.g. “it was 300 g”) to refine this meal, then tap Save."]
     elif status == "confirmed":
@@ -124,7 +127,8 @@ def keyboard(meal_id, status):
         rows.append([{"text": "✅ Save", "callback_data": f"save:{meal_id}"},
                      {"text": "🗑 Discard", "callback_data": f"del:{meal_id}"}])
     if status != "discarded":
-        rows.append([{"text": "💡 Advice", "callback_data": f"tip:{meal_id}"}])
+        rows.append([{"text": "✏️ Edit", "callback_data": f"edit:{meal_id}"},
+                     {"text": "💡 Advice", "callback_data": f"tip:{meal_id}"}])
     return {"inline_keyboard": rows}
 
 
@@ -143,6 +147,7 @@ class TelegramBot:
         self.contacts = {}      # unauthorised people who wrote to the bot: id -> {name, username, ts}
         self.sessions = {}      # chat_id -> {meal_id, msg_id, last}
         self._cards = {}        # meal_id -> [(chat_id, msg_id)]: the live cards that show this meal (newest last)
+        self.editing = {}       # chat_id -> {meal_id, msg_id, ts}: ✏️ Edit was tapped, the next text corrects that meal
         self._tasks, self._albums, self._locks = set(), {}, {}
         self._main = self._sweeper = None
 
@@ -259,14 +264,25 @@ class TelegramBot:
     def _render_meal_row(self, meal_id):
         row = self.db.execute("SELECT raw_json, status, meal_type FROM meals WHERE id=?", (meal_id,)).fetchone()
         if not row:
-            return None, None
+            return None, None, None
         start = food.day_start()
         day = food.sum_meals(food.meals_between(self.db, start, start + 86400))["kcal"]
         analysis = json.loads(row["raw_json"])
         analysis["meal_type"] = row["meal_type"] or "unknown"
         if row["status"] == "pending":
             day += analysis["totals"]["kcal"]
-        return render_meal(analysis, row["status"], day, self.target_kcal()), keyboard(meal_id, row["status"])
+        target = self.target_kcal()
+        text = render_meal(analysis, row["status"], day, target, bar=self.source != "phone")
+        return text, keyboard(meal_id, row["status"]), visuals.kcal_gauge(day, target)
+
+    def _bars(self, vis):
+        """Telegram cannot draw the phone's bars: their text version, as extra lines ("" in the phone chat)."""
+        lines = visuals.text_bars(vis) if self.source != "phone" else ""
+        return "\n" + lines if lines else ""
+
+    def _eaten_today(self):
+        start = food.day_start()
+        return food.sum_meals(food.meals_between(self.db, start, start + 86400))["kcal"]
 
     async def _send(self, chat_id, text, **kw):
         return await self.api.call("sendMessage", chat_id=chat_id, text=text, parse_mode="HTML", **kw)
@@ -283,7 +299,7 @@ class TelegramBot:
     async def _refresh_meal_message(self, chat_id, msg_id, meal_id):
         """Draw the meal on its card. Every other live card of the same meal is redrawn too, so a Save/Discard on one
         card never leaves a stale card with working-looking buttons behind."""
-        text, kb = self._render_meal_row(meal_id)
+        text, kb, vis = self._render_meal_row(meal_id)
         if not text:
             return
         cards = self._cards.setdefault(meal_id, [])
@@ -293,7 +309,7 @@ class TelegramBot:
             self._cards.pop(next(iter(self._cards)))
         for cid, mid in list(cards):
             try:
-                await self._edit(cid, mid, text, kb)
+                await self._edit(cid, mid, text, kb, vis)
             except TelegramError:
                 if (cid, mid) != (chat_id, msg_id):
                     cards.remove((cid, mid))            # an old card that can no longer be edited: forget it
@@ -335,6 +351,12 @@ class TelegramBot:
                 await self._send(chat_id, f"This is a private bot. Your Telegram ID is <code>{uid}</code>.\n"
                                           "To use it, add that ID in AtomHealth → Settings → Telegram bot.")
             return
+        wanted = self.editing.pop(chat_id, None)
+        if wanted and time.time() - wanted["ts"] < EDIT_WAIT:
+            if text and not text.startswith("/") and not (m.get("photo") or m.get("document")):
+                await self._close_edit_prompt(chat_id, wanted, f"✏️ Editing #{wanted['meal_id']}: {esc(text[:200])}")
+                return await self._edit_cmd(chat_id, f"{wanted['meal_id']} {text}")
+            await self._close_edit_prompt(chat_id, wanted, f"Edit of #{wanted['meal_id']} cancelled.")
         if text.startswith("/"):
             head, _, args = text.partition(" ")
             return await self._command(chat_id, head.split("@")[0].lower(), frm.get("first_name"), args)
@@ -383,7 +405,8 @@ class TelegramBot:
         m = {x["key"]: x["g"] for x in p.get("macros", [])}
         if m:
             lines.append(f"Protein {m.get('protein', 0)} g · Carbs {m.get('carbs', 0)} g · Fat {m.get('fat', 0)} g")
-        lines.append(f"Today so far: {kcal_fmt(eaten)} kcal → {kcal_fmt(abs(left))} {'left' if left >= 0 else 'over'}")
+        lines.append(f"Today so far: {kcal_fmt(eaten)} kcal → {kcal_fmt(abs(left))} {'left' if left >= 0 else 'over'}"
+                     + self._bars(visuals.kcal_gauge(eaten, p["kcal"])))
         return "\n".join(lines) + "\n\n" + HELP
 
     async def _coach(self, chat_id, kind, question=None, meal=None, title=None, meal_id=None):
@@ -397,9 +420,12 @@ class TelegramBot:
         except LLMError:
             return await self._edit(chat_id, note["message_id"],
                                     "⚠️ The AI model isn't reachable right now. Please try again in a minute.")
-        text = (f"{title}\n" if title else "") + esc(r["headline"]) + "\n\n" + esc(r["text"])
+        bars = visuals.clean_all(r.get("bars"))
+        # The headline's own bars already show today's calories and macros: a chart of the same is left out.
+        charts = [n for n in r.get("visuals") or [] if not (bars and n in ("today", "ring", "macros"))]
+        text = (f"{title}\n" if title else "") + esc(r["headline"]) + self._bars(bars) + "\n\n" + esc(r["text"])
         await self._edit(chat_id, note["message_id"], text,
-                         visuals=visuals.build(r.get("visuals") or [], self.db, self.target_kcal(), self.plan()))
+                         visuals=(bars + visuals.build(charts, self.db, self.target_kcal(), self.plan()))[:visuals.MAX_VISUALS])
         advisor.save_advice(self.db, kind, r, question=question, meal_id=meal_id, source=self.source)
         self.notify()                                   # lets the dashboard show it right away
 
@@ -417,7 +443,9 @@ class TelegramBot:
                 return await self._send(chat_id, "Ask me something, e.g. <code>/ask what should I eat for dinner?</code>")
             return await self._coach(chat_id, "ask", question=args.strip()[:500])
         if cmd == "/start":
-            return await self._send(chat_id, self.welcome_text(name))
+            kcal = (self.plan() or {}).get("kcal")
+            return await self._send(chat_id, self.welcome_text(name),
+                                    visuals=visuals.kcal_gauge(self._eaten_today(), kcal) if kcal else None)
         if cmd == "/help":
             return await self._send(chat_id, HELP)
         if cmd == "/today":
@@ -442,10 +470,10 @@ class TelegramBot:
                 except TelegramError:
                     pass
             self.notify()
-            bal = self._balance_line()
+            bal = self._balance_line() + self._bars(self._balance_visuals())
             note = f"\n🧹 Removed {dropped} advice message(s) that included it. /advice makes a fresh one." if dropped else ""
             return await self._send(chat_id, f"🗑 Deleted {esc((r['meal_type'] or 'meal'))} ({kcal_fmt(r['kcal'])} kcal) "
-                                             f"with its photos and data.\n{bal}{note}")
+                                             f"with its photos and data.\n{bal}{note}", visuals=self._balance_visuals())
         if cmd == "/weight":
             w = self.latest_weight()
             if not w:
@@ -487,6 +515,9 @@ class TelegramBot:
                          reply_markup={"inline_keyboard": [[{"text": "🗑 Yes, delete", "callback_data": f"xdel:{row['id']}"},
                                                              {"text": "Keep it", "callback_data": f"keep:{row['id']}"}]]})
 
+    def _balance_visuals(self):
+        return visuals.kcal_gauge(self._eaten_today(), self.target_kcal())
+
     def _balance_line(self):
         start = food.day_start()
         eaten = food.sum_meals(food.meals_between(self.db, start, start + 86400))["kcal"]
@@ -525,6 +556,9 @@ class TelegramBot:
         if macro:
             lines.append(f"Targets: P {macro.get('protein', 0):.0f} g · C {macro.get('carbs', 0):.0f} g · "
                          f"F {macro.get('fat', 0):.0f} g" + (f" · fibre {p['limits']['fiber_g']:.0f} g" if (p.get("limits") or {}).get("fiber_g") else ""))
+        bars = self._bars(self._today_visuals())
+        if bars:
+            lines.append(bars)
         if pending:
             lines.append(f"\n⏳ {len(pending)} meal(s) waiting for Save (not counted).")
         day = next((a for a in advisor.feed(self.db)["today"] if a["kind"] == "day"), None)
@@ -577,7 +611,9 @@ class TelegramBot:
         self._forget_session(chat_id, row["id"])
         self.notify()
         note = "\n🧹 The advice that included it was removed. /advice makes a fresh one." if dropped else ""
-        await self._send(chat_id, f"🗑 Deleted #{row['id']} ({dishes}, {kcal_fmt(row['kcal'])} kcal).\n{self._balance_line()}{note}")
+        bv = self._balance_visuals()
+        await self._send(chat_id, f"🗑 Deleted #{row['id']} ({dishes}, {kcal_fmt(row['kcal'])} kcal).\n"
+                                  f"{self._balance_line()}{self._bars(bv)}{note}", visuals=bv)
 
     async def _edit_cmd(self, chat_id, args):
         row, err, text = self._editable(args)
@@ -592,8 +628,35 @@ class TelegramBot:
             return await self._edit(chat_id, note["message_id"], f"⚠️ Could not change it: {esc(e)}")
         advisor.purge_for_meal(self.db, row["id"], row["ts"])   # day advice was based on the old numbers
         self.notify()
-        msg, kb = self._render_meal_row(row["id"])
-        await self._edit(chat_id, note["message_id"], f"✏️ <b>Updated #{row['id']}</b>\n\n{msg}", kb)
+        msg, kb, vis = self._render_meal_row(row["id"])
+        # The updated card is now the meal's one live card: older cards would show the old numbers with working buttons.
+        await self._retire_cards(row["id"], "↪️ Updated below.")
+        self._cards.setdefault(row["id"], []).append((chat_id, note["message_id"]))
+        s = self.sessions.get(chat_id)
+        if s and s["meal_id"] == row["id"]:
+            s["msg_id"] = note["message_id"]
+        await self._edit(chat_id, note["message_id"], f"✏️ <b>Updated #{row['id']}</b>\n\n{msg}", kb, vis)
+
+    async def _ask_edit(self, chat_id, meal_id):
+        """✏️ Edit on a meal card: ask what to change; the next text message in this chat corrects exactly this meal."""
+        row, err, _ = self._editable(str(meal_id))
+        if err:
+            return await self._send(chat_id, err)
+        old = self.editing.pop(chat_id, None)
+        if old:
+            await self._close_edit_prompt(chat_id, old, f"Edit of #{old['meal_id']} cancelled.")
+        sent = await self._send(
+            chat_id, f"✏️ <b>Edit #{row['id']}</b> — {self._dishes(row['id'])} ({kcal_fmt(row['kcal'])} kcal)\n"
+                     "Tell me what to change, e.g. “the rice was 150 g” or “add a spoon of olive oil”.",
+            reply_markup={"inline_keyboard": [[{"text": "Cancel", "callback_data": f"xedit:{row['id']}"}]]})
+        self.editing[chat_id] = {"meal_id": row["id"], "msg_id": sent["message_id"], "ts": time.time()}
+
+    async def _close_edit_prompt(self, chat_id, wanted, text):
+        """The edit question loses its Cancel button once it is answered or dropped."""
+        try:
+            await self._edit(chat_id, wanted["msg_id"], text)
+        except TelegramError:
+            pass
 
     async def _on_callback(self, cq):
         if not self._allowed((cq.get("from") or {}).get("id")):
@@ -611,6 +674,15 @@ class TelegramBot:
                 return await self._edit(chat_id, msg_id, "👍 Kept.")
             await self._edit(chat_id, msg_id, "✅ Confirmed.")
             return await self._delete_cmd(chat_id, str(mid))
+        if action == "edit":
+            await self.api.call("answerCallbackQuery", callback_query_id=cq["id"])
+            return await self._ask_edit(chat_id, mid) if chat_id else None
+        if action == "xedit":
+            await self.api.call("answerCallbackQuery", callback_query_id=cq["id"])
+            w = self.editing.get(chat_id)
+            if w and w["msg_id"] == msg_id:
+                self.editing.pop(chat_id)
+            return await self._edit(chat_id, msg_id, f"Edit of #{mid} cancelled.")
         if action == "tip":
             await self.api.call("answerCallbackQuery", callback_query_id=cq["id"], text="Thinking…")
             meal = self._meal_analysis(mid)

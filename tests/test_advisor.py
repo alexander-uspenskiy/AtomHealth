@@ -256,7 +256,7 @@ def test_bot_meal_message_has_advice_button_and_tip_callback(fake_report):
         await asyncio.gather(*bot._tasks)
         return bot, kb
     bot, kb = asyncio.run(go())
-    assert [b["text"] for row in kb for b in row] == ["✅ Save", "🗑 Discard", "💡 Advice"]
+    assert [b["text"] for row in kb for b in row] == ["✅ Save", "🗑 Discard", "✏️ Edit", "💡 Advice"]
     assert fake_report == [("meal", None)]
     assert "Advice for this meal" in bot.api.of("editMessageText")[-1]["text"]
 
