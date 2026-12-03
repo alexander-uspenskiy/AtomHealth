@@ -1104,7 +1104,7 @@ function renderTrend() {
   const chg = m.line && vals.length >= 2 ? vals[vals.length - 1].y - vals[0].y : null;
   $('trSum').innerHTML = latest == null ? `No ${m.title.toLowerCase()} data in this period.` :
     `<span><b>${m.dp ? fmt(latest, m.dp) : int(latest)}<small>${m.unit}</small></b> latest</span>` +
-    (m.line ? (chg != null ? `<span>${sgn(chg, m.dp)} ${m.unit} over the period</span>` : '') + (fit && trDays >= 7 ? `<span>trend ${sgn(fit.b * 7, m.dp + 1)} ${m.unit}/week</span>` : '') + (vals.length >= 3 ? `<span>avg ${fmt(avg, m.dp)} · median ${fmt(median(vals.map(p => p.y)), m.dp)}</span>` : '') : (avg != null ? `<span>average ${int(avg)} ${m.unit} a day${m.goal ? ' · goal ' + int(m.goal) : ''}</span>` : ''));
+    (m.line ? (chg != null ? `<span>${sgn(chg, m.dp)} ${m.unit} over the period</span>` : '') + (fit && trDays >= 7 ? `<span>trend ${sgn(fit.b * 7, m.dp + 1)} ${m.unit}/week</span>` : '') + (vals.length >= 3 ? `<span>avg ${fmt(avg, m.dp)} · median ${fmt(median(vals.map(p => p.y)), m.dp)}</span>` : '') : (avg != null ? `<span>average ${int(avg)} ${m.unit} a day · median ${int(median(done.map(p => p.y)))}${m.goal ? ' · goal ' + int(m.goal) : ''}</span>` : ''));
   const col = m.color(), txt = css('--muted'), grid = css('--border');
   if (charts.cTrend) charts.cTrend.destroy();
   const ds = [{ type: m.line ? 'line' : 'bar', label: m.title, data: pts.map(p => p.y), borderColor: col, backgroundColor: m.line ? col : col, borderRadius: 2, borderWidth: 2.2, pointRadius: m.line ? 3 : 0, tension: .25, spanGaps: true }];

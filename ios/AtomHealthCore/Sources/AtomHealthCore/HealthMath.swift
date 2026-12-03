@@ -224,6 +224,11 @@ public struct HealthMath: Sendable {
         public var goalLabel: String?
         public var average: Double?
         public var change: Double?
+        /// The middle value, lowest and highest (today's still-growing total left out of bar charts).
+        public var median: Double?, low: Double?, high: Double?
+        /// Lines only: the least-squares trend through the period (two end points) and its movement per week.
+        public var trendLine: [TrendPoint] = []
+        public var perWeek: Double?
         public var latest: Double? { points.last?.value }
     }
 
@@ -262,7 +267,11 @@ public struct HealthMath: Sendable {
         let complete = m.isBars ? pts.filter { HealthMapping.dayKey($0.date, calendar: calendar) < todayKey } : pts
         let a = complete.isEmpty ? nil : complete.map(\.value).reduce(0, +) / Double(complete.count)
         let change = !m.isBars && pts.count >= 2 ? pts.last!.value - pts.first!.value : nil
-        return Trend(metric: m, points: pts, goal: goal, goalLabel: label, average: a, change: change)
+        var t = Trend(metric: m, points: pts, goal: goal, goalLabel: label, average: a, change: change)
+        let done = complete.map(\.value)
+        t.median = MetricDetail.median(done); t.low = done.min(); t.high = done.max()
+        if !m.isBars, let f = MetricDetail.fit(pts) { t.trendLine = [f.first, f.last]; t.perWeek = f.perDay * 7 }
+        return t
     }
 
     static func value(_ m: Metric, _ d: HealthSummary.Day) -> Double? {
