@@ -579,3 +579,93 @@ def test_undo_removes_stale_advice_and_reports_balance(analyzed):
     assert [x[0] for x in appmod.db.execute("SELECT kind FROM advice")] == ["ask"]
     last = bot.api.of("sendMessage")[-1]["text"]
     assert "Today: 0" in last and "2 advice message(s)" in last
+
+
+def test_edit_button_asks_and_the_next_text_corrects_that_meal(analyzed, monkeypatch):
+    seen = []
+
+    async def fake_correct(prev, text, llm=None):
+        seen.append(([i["name"] for i in prev], text))
+        return food.validate({**GOOD, "items": [{**GOOD["items"][0], "grams": 100, "kcal": 130, "carbs_g": 28.5}]})
+
+    monkeypatch.setattr(food, "correct_analysis", fake_correct)
+
+    def tap(data, msg_id):
+        return {"update_id": 5, "callback_query": {"id": "c", "from": {"id": 42}, "data": data,
+                                                   "message": {"chat": {"id": 42}, "message_id": msg_id}}}
+
+    async def go():
+        bot, _ = make_bot()
+        await bot.handle_update(photo_msg())
+        mid = appmod.db.execute("SELECT id FROM meals").fetchone()[0]
+        await bot.handle_update(tap(f"edit:{mid}", 101))
+        prompt_id = bot.api.n
+        await bot.handle_update(text_msg("only 100 g rice, no chicken"))
+        after_edit = dict(bot.editing)
+        await bot.handle_update(tap(f"edit:{mid}", 101))          # second edit, then cancelled
+        await bot.handle_update(tap(f"xedit:{mid}", bot.api.n))
+        await bot.handle_update(text_msg("/today"))               # a later text is not taken as an edit
+        return bot, mid, prompt_id, after_edit
+    bot, mid, prompt_id, after_edit = run(go())
+    kb = next(e["reply_markup"] for e in bot.api.of("editMessageText") if e["reply_markup"]["inline_keyboard"])
+    assert any(b["callback_data"] == f"edit:{mid}" for row in kb["inline_keyboard"] for b in row)
+    prompts = [m for m in bot.api.of("sendMessage") if m["text"].startswith("✏️ <b>Edit")]
+    assert len(prompts) == 2 and f"#{mid}" in prompts[0]["text"] and "Cancel" in json.dumps(prompts[0]["reply_markup"])
+    assert seen == [(["rice", "chicken <b>"], "only 100 g rice, no chicken")]
+    assert after_edit == {} and bot.editing == {}
+    assert appmod.db.execute("SELECT kcal FROM meals WHERE id=?", (mid,)).fetchone()[0] == 130
+    edits = bot.api.of("editMessageText")
+    assert any(e["message_id"] == prompt_id and "Editing" in e["text"] for e in edits)          # Cancel button gone
+    assert any(e["message_id"] == 101 and "Updated below" in e["text"] for e in edits)         # old card retired
+    assert any("Updated" in e["text"] and "130 kcal" in e["text"] for e in edits)
+    assert any("cancelled" in e["text"] for e in edits)
+
+
+def test_meal_card_today_line_has_bar_and_sign_by_status():
+    a = food.validate(GOOD)
+    a["meal_type"] = "lunch"
+    ok = botmod.render_meal(a, "confirmed", 1450, 2000, bar=True)
+    assert "550 left) 🟢" in ok and "🟩🟩🟩🟩🟩🟩🟩⬜⬜⬜ 72%" in ok
+    assert "150 over) 🟡" in botmod.render_meal(a, "confirmed", 2150, 2000, bar=True)
+    over = botmod.render_meal(a, "confirmed", 2600, 2000)
+    assert "600 over) ❗" in over and "🟥" not in over                # the phone draws the bar instead of squares
+    assert botmod.visuals.kcal_gauge(2150, 2000) == [{"type": "gauge", "label": "Today", "value": 2150, "max": 2000,
+                                             "unit": "kcal", "status": "warn"}]
+    assert botmod.visuals.kcal_gauge(500, None) == [] and "🟢" not in botmod.render_meal(a, "confirmed", 500, None, bar=True)
+
+
+def test_text_bars_show_value_max_percent_and_sign():
+    v = botmod.visuals
+    lines = v.text_bars([{"type": "gauge", "label": "Today", "value": 2600, "max": 2000, "unit": "kcal", "status": "over"},
+                         {"type": "gauge", "label": "Protein", "value": 60, "max": 120, "unit": "g"},
+                         {"type": "bars", "label": "x", "unit": "", "points": [{"label": "a", "value": 1}] * 2}]).split("\n")
+    assert lines == ["🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥 130% · Today 2,600 / 2,000 kcal ❗", "🟦🟦🟦🟦🟦⬜⬜⬜⬜⬜ 50% · Protein 60 / 120 g"]
+
+
+def test_advice_gets_headline_bars_on_phone_and_text_bars_in_telegram(monkeypatch):
+    snap = {"today": {"kcal": 2150, "protein_g": 60, "carbs_g": 200, "fat_g": 70, "fiber_g": 10, "meals": 2},
+            "daily_target_kcal": 2000, "macro_targets_g": {"protein": 120, "carbs": 220, "fat": 70},
+            "avg_kcal_logged_days": 1900, "days_logged": 5}
+    day = advisor.headline_visuals("day", snap)
+    assert [(g["label"], g.get("status")) for g in day] == [("Today", "warn"), ("Protein", None), ("Carbs", None), ("Fat", None)]
+    week = advisor.headline_visuals("week", snap)
+    assert [(g["label"], g["value"], g["max"]) for g in week] == [("7-day average", 1900, 2000), ("Days logged", 5, 7)]
+    meal = advisor.headline_visuals("meal", {**snap, "this_meal": {"totals": {"kcal": 500}}})
+    assert [g["label"] for g in meal] == ["This meal", "After this meal", "Protein"]
+    assert advisor.headline_visuals("day", {**snap, "daily_target_kcal": None}) == []
+
+    async def fake_report(kind, s, question=None):
+        return {"headline": "H", "text": "Some advice text here.", "used_llm": True, "visuals": ["today", "kcal7d"],
+                "bars": advisor.headline_visuals(kind, snap)}
+    monkeypatch.setattr(advisor, "report", fake_report)
+
+    async def go(source):
+        bot, _ = make_bot()
+        bot.source, bot.context = source, lambda meal=None: snap
+        await bot._coach(42, "day")
+        return bot.api.of("editMessageText")[-1]
+    tg, phone = run(go("telegram")), run(go("phone"))
+    assert "🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 108% · Today 2,150 / 2,000 kcal 🟡" in tg["text"]
+    assert "🟨" not in phone["text"]
+    labels = [g["label"] for g in phone["visuals"]]
+    assert labels[:4] == ["Today", "Protein", "Carbs", "Fat"] and "Calories" not in labels   # no duplicate "today" chart

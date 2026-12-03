@@ -152,6 +152,19 @@ def decode(adv):
     return None
 
 
+_rejected = set()
+
+
+def note_rejected(adv):
+    """Scale-looking adverts (company id ending in C0) that decode() refuses: logged once per shape, so a changed
+    scale format or firmware is visible in the log instead of looking like a silent scale."""
+    for cid, data in adv.manufacturer_data.items():
+        if cid & 0xFF == 0xC0 and (cid, len(data), data[-5:]) not in _rejected and len(_rejected) < 20:
+            _rejected.add((cid, len(data), data[-5:]))
+            log.warning("BLE: advert looks like the scale but does not match (company 0x%04x, %d bytes, %s)",
+                        cid, len(data), data.hex())
+
+
 async def ble_task():
     from bleak import BleakScanner
     st = {"w": None, "since": 0.0, "armed": False, "any": time.time()}
@@ -160,6 +173,7 @@ async def ble_task():
         st["any"] = time.time()  # any advertisement at all proves the scanner is alive
         data = decode(adv)
         if not data:
+            note_rejected(adv)
             return
         now = time.time()
         w = int.from_bytes(data[0:2], "big") / 100

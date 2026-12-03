@@ -28,6 +28,37 @@ def status_for(value, limit):
     return "ok" if ratio <= 1 else "warn" if ratio <= 1.1 else "over"
 
 
+FILL = {"ok": "🟩", "warn": "🟨", "over": "🟥"}   # text bars (Telegram); a gauge without a status is blue
+SIGN = {"ok": "🟢", "warn": "🟡", "over": "❗"}    # within the limit / up to 10 % over / more than that
+
+
+def kcal_gauge(value, target, label="Today"):
+    """Calories against the daily limit as a gauge coloured by status ([] without a limit)."""
+    if not target:
+        return []
+    return [{"type": "gauge", "label": label, "value": round(value), "max": round(target), "unit": "kcal",
+             "status": status_for(value, target)}]
+
+
+def text_bar(value, limit, status=None, cells=10):
+    """A row of coloured squares with the percentage, e.g. 🟩🟩🟩🟩🟩🟩🟩⬜⬜⬜ 72%."""
+    n = cells if value >= limit else min(cells, round(value / limit * cells))
+    return FILL.get(status, "🟦") * n + "⬜" * (cells - n) + f" {value / limit * 100:.0f}%"
+
+
+def text_bars(visuals):
+    """The gauges among `visuals` as text lines, for Telegram, which cannot draw the phone's bars."""
+    out = []
+    for g in clean_all(visuals):
+        if g["type"] != "gauge":
+            continue
+        unit = f" {g['unit']}" if g["unit"] else ""
+        sign = f" {SIGN[g['status']]}" if g.get("status") in SIGN else ""
+        out.append(f"{text_bar(g['value'], g['max'], g.get('status'))} · {g['label']} "
+                   f"{g['value']:,.0f} / {g['max']:,.0f}{unit}{sign}")
+    return "\n".join(out)
+
+
 def extract(text, limit=3):
     """(text without the tokens, up to `limit` distinct known chart names in the order asked)."""
     names = []
@@ -76,8 +107,7 @@ def _calories(db, target, plan, kind="gauge"):
     _, t = _today(db, target, plan)
     if not t or not target:
         return []
-    return [{"type": kind, "label": "Calories", "value": round(t["kcal"]), "max": round(target), "unit": "kcal",
-             "status": status_for(t["kcal"], target)}]
+    return [{**g, "type": kind} for g in kcal_gauge(t["kcal"], target, "Calories")]
 
 
 def _macros(db, target, plan):

@@ -318,6 +318,29 @@ def headline(kind, s):
     return "\n".join(lines)
 
 
+def headline_visuals(kind, s):
+    """Bars for the numbers of the headline: computed from the same snapshot, so they always agree with it."""
+    from .visuals import kcal_gauge    # imported here: visuals reads this module's data helpers
+    t, tgt = s["today"], s.get("daily_target_kcal")
+    if not tgt:
+        return []
+    macro = s.get("macro_targets_g") or {}
+    out = []
+    if kind == "meal" and s.get("this_meal"):
+        out.append({"type": "gauge", "label": "This meal", "value": round(s["this_meal"]["totals"]["kcal"]),
+                    "max": round(tgt), "unit": "kcal"})
+    if kind in ("meal", "day", "ask"):
+        out += kcal_gauge(t["kcal"], tgt, "After this meal" if kind == "meal" and s.get("this_meal") else "Today")
+        for key, label in (("protein", "Protein"),) + ((("carbs", "Carbs"), ("fat", "Fat")) if kind == "day" else ()):
+            if macro.get(key):
+                out.append({"type": "gauge", "label": label, "value": round(t[f"{key}_g"]), "max": round(macro[key]),
+                            "unit": "g"})
+    if kind == "week" and s.get("avg_kcal_logged_days") is not None:
+        out += kcal_gauge(s["avg_kcal_logged_days"], tgt, "7-day average")
+        out.append({"type": "gauge", "label": "Days logged", "value": s["days_logged"], "max": 7, "unit": ""})
+    return out
+
+
 def fallback_text(kind, s):
     """Rule-based commentary used when the model is unreachable."""
     tgt, t = s.get("daily_target_kcal"), s["today"]
@@ -366,12 +389,13 @@ async def report(kind, s, question=None, llm=None):
         text = _clean(raw)
         if len(text) < 15:
             raise LLMError("empty advice")
-        return {"headline": head, "text": text, "used_llm": True, "visuals": [] if kind == "meal" else charts}
+        return {"headline": head, "text": text, "used_llm": True, "visuals": [] if kind == "meal" else charts,
+                "bars": headline_visuals(kind, s)}
     except LLMError:
         if kind == "ask":
             raise
         return {"headline": head, "text": fallback_text(kind, s), "used_llm": False,
-                "visuals": {"day": ["today"], "week": ["kcal7d"]}.get(kind, [])}
+                "visuals": {"day": ["today"], "week": ["kcal7d"]}.get(kind, []), "bars": headline_visuals(kind, s)}
 
 
 # ---------- persistence: every message is kept so the dashboard can show "today's advice" ----------

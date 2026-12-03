@@ -179,7 +179,21 @@ struct VisualsView: View {
     let visuals: [ChatVisual]
 
     private func color(_ s: ChatVisual.Status?) -> Color {
-        switch s { case .ok: .green; case .warn: .orange; case .over: .red; case nil: Theme.accent }
+        switch s { case .ok: Theme.good; case .warn: Theme.zone("z4"); case .over: Theme.zone("z6"); case nil: Theme.accent }
+    }
+    /// Green tick within the limit, yellow ! a little over, red ! well over. Gauges without a status get none.
+    @ViewBuilder private func sign(_ s: ChatVisual.Status?) -> some View {
+        switch s {
+        case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(color(s)).accessibilityLabel("within limit")
+        case .warn: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(color(s)).accessibilityLabel("a little over")
+        case .over: Image(systemName: "exclamationmark").fontWeight(.heavy).foregroundStyle(color(s)).accessibilityLabel("over limit")
+        case nil: EmptyView()
+        }
+    }
+    /// Never traps: a gauge saved with max 0 (or a NaN) would otherwise crash the whole chat on opening.
+    private func percent(_ v: ChatVisual) -> Int {
+        let p = v.max > 0 ? (v.value / v.max * 100).rounded() : 0
+        return p.isFinite ? Int(min(max(p, 0), 99_999)) : 0
     }
     private func amount(_ v: ChatVisual) -> String { "\(Fmt.num(v.value, 0)) / \(Fmt.num(v.max, 0)) \(v.unit)" }
 
@@ -204,7 +218,9 @@ struct VisualsView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(v.label).font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(amount(v)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                Text("\(amount(v)) · \(percent(v))%").font(.caption).monospacedDigit()
+                    .foregroundStyle(.secondary)
+                sign(v.status).font(.caption)
             }
             ProgressTrack(value: v.fraction, color: color(v.status))
         }
@@ -216,7 +232,7 @@ struct VisualsView: View {
                 Circle().stroke(Color.primary.opacity(0.08), lineWidth: 10)
                 Circle().trim(from: 0, to: v.fraction).stroke(color(v.status), style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                Text("\(Int((v.value / v.max * 100).rounded()))%").font(.subheadline.weight(.bold)).monospacedDigit()
+                Text("\(percent(v))%").font(.subheadline.weight(.bold)).monospacedDigit()
             }
             .frame(width: 72, height: 72)
             VStack(alignment: .leading, spacing: 2) {
