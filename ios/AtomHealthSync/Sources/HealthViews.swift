@@ -41,11 +41,39 @@ struct TrendCard: View {
                         .frame(maxWidth: .infinity, minHeight: 150)
                 } else {
                     chart(t, color: color).frame(height: 170)
+                    stats(t)
                 }
                 Picker("Range", selection: $days) {
                     Text("7 days").tag(7); Text("14 days").tag(14); Text("30 days").tag(30)
                 }
                 .pickerStyle(.segmented)
+            }
+        }
+    }
+
+    private func stats(_ t: HealthMath.Trend) -> some View {
+        let k = t.metric
+        func fmt(_ v: Double?) -> String { v.map { k.decimals == 0 ? Fmt.thousands($0) : Fmt.num($0, k.decimals) } ?? "—" }
+        func cell(_ title: String, _ v: String) -> some View {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.caption2).foregroundStyle(.secondary)
+                Text(v).font(.footnote.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                cell("Average", fmt(t.average)); cell("Median", fmt(t.median)); cell("Lowest", fmt(t.low)); cell("Highest", fmt(t.high))
+            }
+            if let w = t.perWeek {
+                HStack(spacing: 6) {
+                    Circle().fill(Theme.zone("z5")).frame(width: 7, height: 7)
+                    Text("Trend \(Fmt.signed(w, k.decimals + 1)) \(k.unit)/week").font(.caption.weight(.semibold))
+                }
+            } else if k.isBars, t.average != nil {
+                HStack(spacing: 6) {
+                    Circle().fill(Theme.zone("z5")).frame(width: 7, height: 7)
+                    Text("Dashed line: average per day").font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -100,15 +128,20 @@ struct TrendCard: View {
                 BarMark(x: .value("Day", p.date, unit: .day), y: .value(t.metric.title, p.value))
                     .foregroundStyle(color.gradient).cornerRadius(3)
             } else {
-                AreaMark(x: .value("Day", p.date), y: .value(t.metric.title, p.value))
-                    .foregroundStyle(LinearGradient(colors: [color.opacity(0.28), color.opacity(0)], startPoint: .top, endPoint: .bottom))
-                    .interpolationMethod(.monotone)
                 LineMark(x: .value("Day", p.date), y: .value(t.metric.title, p.value))
                     .foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round)).interpolationMethod(.monotone)
                 if t.points.count <= 20 {
                     PointMark(x: .value("Day", p.date), y: .value(t.metric.title, p.value)).foregroundStyle(color).symbolSize(26)
                 }
             }
+        }
+        if t.trendLine.count == 2 {
+            ForEach(t.trendLine) { p in
+                LineMark(x: .value("Day", p.date), y: .value("Trend", p.value), series: .value("S", "trend"))
+                    .foregroundStyle(Theme.zone("z5")).lineStyle(StrokeStyle(lineWidth: 2, dash: [8, 4]))
+            }
+        } else if t.metric.isBars, let a = t.average {
+            RuleMark(y: .value("Average", a)).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [8, 4])).foregroundStyle(Theme.zone("z5"))
         }
         if let g = t.goal {
             RuleMark(y: .value("Goal", g)).lineStyle(StrokeStyle(lineWidth: 1.2, dash: [5, 4])).foregroundStyle(Color.secondary)
