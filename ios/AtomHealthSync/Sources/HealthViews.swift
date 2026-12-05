@@ -4,6 +4,7 @@ import SwiftUI
 
 /// The Apple Health side of the Overview: the trend chart, today's rings and the key-indicator tiles.
 enum HealthPalette {
+    static let gait = Color(hex: 0x14B8A6)
     static let steps = Color(hex: 0x5AA9F5), active = Color(hex: 0xF2375A), exercise = Color(hex: 0x22B573)
     static func color(_ m: HealthMath.Metric) -> Color {
         switch m {
@@ -231,7 +232,7 @@ struct IndexGrid: View {
         case "sleep": HealthPalette.color(.sleep)
         case "steps7": HealthPalette.steps
         case "workouts": HealthPalette.exercise
-        default: HealthPalette.active
+        default: id.hasPrefix(Gait.prefix) ? HealthPalette.gait : HealthPalette.active
         }
     }
 }
@@ -259,6 +260,33 @@ private struct IndexTile: View {
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(alignment: .leading) { Capsule().fill(c).frame(width: 3).padding(.vertical, 14) }
         .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - walking quality
+
+/// Walking and running quality from iPhone and Apple Watch, with a rehab start date so every tile compares with where you began.
+struct WalkingCard: View {
+    let model: AppModel
+    let items: [HealthMath.Index]
+    let m: HealthMath
+    var body: some View {
+        Card(title: "Walking quality", subtitle: "From your iPhone and Apple Watch · tap a tile for the trend") {
+            Toggle("Rehabilitation started", isOn: Binding(get: { model.rehabStart != nil },
+                                                           set: { model.rehabStart = $0 ? Calendar.current.date(byAdding: .day, value: -14, to: Date()) : nil }))
+            if let start = model.rehabStart {
+                DatePicker("Start date", selection: Binding(get: { start }, set: { model.rehabStart = $0 }),
+                           in: ...Date(), displayedComponents: .date)
+            }
+            if items.isEmpty {
+                Text("No walking data yet. Walking metrics appear after a few days of carrying your iPhone or wearing the Watch, and need Health access for walking asymmetry, step length and speed.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                IndexGrid(items: items, m: m)
+                Text("Falling asymmetry and double support, and rising step length, speed and steadiness mean your walking is improving. Apple reports asymmetry as one overall figure, not which leg is weaker. These are estimates, not a clinical gait test: share the trend with your physiotherapist.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
     }
 }
 

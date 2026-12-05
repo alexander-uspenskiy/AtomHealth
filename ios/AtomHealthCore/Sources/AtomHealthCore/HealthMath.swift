@@ -8,13 +8,16 @@ public struct HealthMath: Sendable {
     public let s: DashboardSnapshot?
     public let now: Date
     public let calendar: Calendar
+    /// When rehabilitation began: the Walking quality tiles compare against the walking just after this day.
+    public let rehabStart: Date?
 
     public enum Goal {
         public static let steps = 10_000.0, activeKcal = 500.0, exerciseMin = 30.0, sleepH = 8.0
     }
 
-    public init(_ h: HealthSummary, dashboard: DashboardSnapshot? = nil, now: Date = Date(), calendar: Calendar = .current) {
-        self.h = h; self.s = dashboard; self.now = now; self.calendar = calendar
+    public init(_ h: HealthSummary, dashboard: DashboardSnapshot? = nil, now: Date = Date(), calendar: Calendar = .current,
+                rehabStart: Date? = nil) {
+        self.h = h; self.s = dashboard; self.now = now; self.calendar = calendar; self.rehabStart = rehabStart
     }
 
     public var todayKey: String { HealthMapping.dayKey(now, calendar: calendar) }

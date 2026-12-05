@@ -32,12 +32,24 @@ enum HK {
     static let hrv = HKQuantityType(.heartRateVariabilitySDNN)
     static let vo2max = HKQuantityType(.vo2Max)
     static let sleep = HKCategoryType(.sleepAnalysis)
+    /// Walking and running quality, measured by the iPhone and Apple Watch: Gait.Spec key, type, unit, and the factor to the display unit.
+    static let gait: [(key: String, type: HKQuantityType, unit: HKUnit, scale: Double)] = [
+        ("asym", HKQuantityType(.walkingAsymmetryPercentage), .percent(), 100),
+        ("dsupport", HKQuantityType(.walkingDoubleSupportPercentage), .percent(), 100),
+        ("steplen", HKQuantityType(.walkingStepLength), .meterUnit(with: .centi), 1),
+        ("speed", HKQuantityType(.walkingSpeed), HKUnit.meter().unitDivided(by: .second()), 3.6),
+        ("steady", HKQuantityType(.appleWalkingSteadiness), .percent(), 100),
+        ("rspeed", HKQuantityType(.runningSpeed), HKUnit.meter().unitDivided(by: .second()), 3.6),
+        ("rstride", HKQuantityType(.runningStrideLength), .meter(), 1),
+        ("rcontact", HKQuantityType(.runningGroundContactTime), .secondUnit(with: .milli), 1),
+        ("rosc", HKQuantityType(.runningVerticalOscillation), .meterUnit(with: .centi), 1),
+    ]
     static let food = HKCorrelationType(.food)
     static let workout = HKObjectType.workoutType()
 
     static let kg = HKUnit.gramUnit(with: .kilo), g = HKUnit.gram(), kcal = HKUnit.kilocalorie(), pct = HKUnit.percent()
-    static let readTypes: Set<HKObjectType> = [bodyMass, bodyFat, leanMass, energy, protein, carbs, fat, fiber, active, basal, steps, workout,
-                                                 exercise, restingHR, hrv, vo2max, sleep]
+    static let readTypes: Set<HKObjectType> = Set<HKObjectType>(gait.map { $0.type }).union([bodyMass, bodyFat, leanMass, energy, protein, carbs, fat, fiber, active, basal, steps, workout,
+                                                 exercise, restingHR, hrv, vo2max, sleep])
     // Correlations (food) cannot be requested directly; saving one needs write access to every nutrient inside it.
     static let writeTypes: Set<HKSampleType> = [bodyMass, bodyFat, leanMass, energy, protein, carbs, fat, fiber]
 
@@ -249,7 +261,7 @@ public final class HealthKitReader: @unchecked Sendable {
     // MARK: the Overview's own read (never leaves the phone)
     /// Per-day steps, energy, exercise, resting heart rate, HRV and sleep for the last `days` days, plus VO₂ max and the
     /// last week's workouts. Cheap enough to run on every refresh; each part is empty when Health has nothing (or no access).
-    public func summary(days: Int = 30) async -> HealthSummary {
+    public func summary(days: Int = 90) async -> HealthSummary {
         let end = Date(), start = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -(days - 1), to: end) ?? end)
         let bpm = HKUnit.count().unitDivided(by: .minute())
         async let steps = daily(HK.steps, .count(), .cumulativeSum, from: start, to: end)
@@ -260,15 +272,25 @@ public final class HealthKitReader: @unchecked Sendable {
         async let hrv = daily(HK.hrv, .secondUnit(with: .milli), .discreteAverage, from: start, to: end)
         async let sleep = sleepHours(from: start.addingTimeInterval(-12 * 3600), to: end)
         async let vo2 = latestVO2()
+        async let gait = gaitDays(from: start, to: end)
         async let workouts = recentWorkouts(since: calendar.date(byAdding: .day, value: -7, to: end) ?? start)
-        let (st, ac, ba, ex, rh, hv, sl) = await (steps, active, basal, exercise, rhr, hrv, sleep)
+        let (st, ac, ba, ex, rh, hv, sl, gt) = await (steps, active, basal, exercise, rhr, hrv, sleep, gait)
         var rows: [HealthSummary.Day] = []
         for i in 0..<days {
             guard let d = calendar.date(byAdding: .day, value: i, to: start) else { continue }
             let k = HealthMapping.dayKey(d, calendar: calendar)
-            rows.append(.init(day: k, steps: st[k], activeKcal: ac[k], basalKcal: ba[k], exerciseMin: ex[k], restingHR: rh[k], hrv: hv[k], sleepH: sl[k]))
+            rows.append(.init(day: k, steps: st[k], activeKcal: ac[k], basalKcal: ba[k], exerciseMin: ex[k], restingHR: rh[k], hrv: hv[k], sleepH: sl[k], gait: gt[k]))
         }
         return HealthSummary(days: rows, vo2max: await vo2, workouts: await workouts)
+    }
+
+    /// Per day, the average of each walking/running metric Health holds (a metric with no data, or that cannot be read, is absent).
+    func gaitDays(from start: Date, to end: Date) async -> [String: [String: Double]] {
+        var out: [String: [String: Double]] = [:]
+        for g in HK.gait {
+            for (day, v) in await daily(g.type, g.unit, .discreteAverage, from: start, to: end) { out[day, default: [:]][g.key] = v * g.scale }
+        }
+        return out
     }
 
     func daily(_ t: HKQuantityType, _ unit: HKUnit, _ options: HKStatisticsOptions, from start: Date, to end: Date) async -> [String: Double] {

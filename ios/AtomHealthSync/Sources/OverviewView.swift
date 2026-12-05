@@ -12,7 +12,7 @@ struct OverviewView: View {
         NavigationStack {
             ScrollView {
                 let m = model.dashboard.map { DashboardMath($0) }
-                let hm = model.health.map { HealthMath($0, dashboard: model.dashboard) }
+                let hm = model.health.map { HealthMath($0, dashboard: model.dashboard, rehabStart: model.rehabStart) }
                 let hasHealth = !(model.health?.isEmpty ?? true)
                 if m == nil && !hasHealth {
                     empty.padding(24)
@@ -25,6 +25,7 @@ struct OverviewView: View {
                             RingsCard(m: hm)
                             let idx = hm.indices()
                             if !idx.isEmpty { IndexGrid(items: idx, m: hm) }
+                            WalkingCard(model: model, items: hm.gaitIndices(), m: hm)
                             let hg = hm.gauges()
                             if !hg.isEmpty {
                                 Card(title: "Heart and sleep", subtitle: "Where your latest values sit on the usual scales") {
