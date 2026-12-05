@@ -8,7 +8,7 @@ from atomhealth import app as appmod, food, sync
 
 db = appmod.db
 TABLES = ("readings", "meals", "meal_items", "sync_outbox", "sync_versions", "sync_links", "sync_log",
-          "activity_days", "nutrition_days", "workouts")
+          "activity_days", "nutrition_days", "workouts", "gait_days")
 
 
 @pytest.fixture(autouse=True)
@@ -216,3 +216,22 @@ def test_health_feed_still_authenticates_with_the_token():
                     (await c.get("/api/health/pending?token=wrong")).status,
                     (await c.get(f"/api/health/pending?token={tok}")).status)
     assert asyncio.run(go()) == (401, 401, 200)
+
+
+def test_gait_days_are_validated_stored_and_fed():
+    from atomhealth import gait
+    good = env("gait_day", "day:2026-11-13", 1, day="2026-11-13", values={"asym": 6.5, "steplen": 61.2, "speed": 4.8})
+    bad_key = env("gait_day", "day:2026-11-14", 1, day="2026-11-14", values={"bogus": 1})
+    bad_range = env("gait_day", "day:2026-11-15", 1, day="2026-11-15", values={"asym": 400})
+    empty = env("gait_day", "day:2026-11-16", 1, day="2026-11-16", values={})
+    out = sync.apply_batch(db, [good, bad_key, bad_range, empty])
+    assert out["applied"] == 1 and out["invalid"] == 3
+    # a newer version replaces the day; an older one is ignored
+    sync.apply_batch(db, [env("gait_day", "day:2026-11-13", 2, day="2026-11-13", values={"asym": 5.1})])
+    assert sync.apply_batch(db, [env("gait_day", "day:2026-11-13", 1, day="2026-11-13", values={"asym": 99})])["stale"] == 1
+    f = gait.feed(db, now=time.mktime((2026, 11, 20, 12, 0, 0, 0, 0, -1)))
+    assert f["days"] == [{"day": "2026-11-13", "asym": 5.1}]
+    assert {s["key"] for s in f["specs"]} >= {"asym", "dsupport", "steplen", "speed", "steady"}
+    assert sync.status(db)["gait_days"] == 1
+    sync.apply_batch(db, [env("gait_day", "day:2026-11-13", 3, op="delete")])
+    assert sync.status(db)["gait_days"] == 0

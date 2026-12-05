@@ -28,6 +28,12 @@ public enum HealthMapping {
                                  extra: ["day": .string(day)]))
     }
 
+    /// One day of walking and running quality, keyed by `Gait.Spec.key`; the Mac validates the keys and ranges (`gait.py`).
+    public static func gaitDayChange(day: String, values: [String: Double]) -> LocalChange {
+        LocalChange(type: .gaitDay, id: "day:\(day)", op: .upsert,
+                    data: .object(["day": .string(day), "values": .object(values.mapValues { .number(($0 * 1000).rounded() / 1000) })]))
+    }
+
     public static func nutritionDayChange(day: String, kcal: Double?, protein: Double?, carbs: Double?, fat: Double?, fiber: Double?) -> LocalChange {
         LocalChange(type: .nutritionDay, id: "day:\(day)", op: .upsert,
                     data: object([("kcal", kcal), ("protein_g", protein), ("carbs_g", carbs), ("fat_g", fat), ("fiber_g", fiber)],
