@@ -70,7 +70,7 @@ extension MetricDetail {
 
 extension HealthMath {
     /// The tiles that open a detail; VO₂ max is left out because the phone holds only its latest value.
-    public func hasDetail(_ id: String) -> Bool { ["rhr", "hrv", "sleep", "steps7", "workouts", "balance-today", "balance-week"].contains(id) }
+    public func hasDetail(_ id: String) -> Bool { id.hasPrefix(Gait.prefix) || ["rhr", "hrv", "sleep", "steps7", "workouts", "balance-today", "balance-week"].contains(id) }
 
     /// The detail behind an `indices()` tile, by its id; nil for a tile without one or with no data.
     public func detail(_ id: String, days: Int) -> MetricDetail? {
@@ -81,6 +81,7 @@ extension HealthMath {
             return MetricDetail(id: id, title: title, unit: m.unit, decimals: m.decimals, isBars: m.isBars, points: t.points,
                                 baseline: base, baselineLabel: label, goal: t.goal, goalLabel: t.goalLabel, partial: partial, ranges: ranges)
         }
+        if id.hasPrefix(Gait.prefix) { return gaitDetail(id, days: days) }
         let d: MetricDetail
         switch id {
         case "rhr": d = daily(.restingHR, "Resting heart rate", base: avg(last7 { $0.restingHR }), "7-day average")

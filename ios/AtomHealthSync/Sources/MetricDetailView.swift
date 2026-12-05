@@ -193,6 +193,16 @@ struct MetricInfo {
     var about: [String], matters: [String]
 
     static func health(_ id: String) -> MetricInfo {
+        if let g = Gait.spec(id) {
+            let low = g.better < 0
+            return .init(title: g.title, what: g.title.lowercased(), noun: "days with \(g.title.lowercased())",
+                about: ["\(g.title) is measured by your iPhone and Apple Watch as you walk or run: \(g.about). The tile shows the average of your last 7 days with data.",
+                        "Each dot is one day. The dashed line is the trend, and the baseline is where you were at the start of rehab (set it on the Overview) or, without a start date, the week before."],
+                matters: [low ? "Lower is better: a falling line means your movement is getting more even and efficient." : "Higher is better: a rising line means your movement is getting stronger and more confident.",
+                          "Judge the trend over weeks, not single days: tired legs, shoes, slopes and where the phone is carried all move a day's number.",
+                          "Apple's estimates are for steady walking outdoors or on flat ground, and are not a clinical gait analysis.",
+                          "Share the trend with your physiotherapist: the per-week change is what shows whether rehab is working."])
+        }
         switch id {
         case "hrv":
             return .init(title: "Heart rate variability", what: "HRV", noun: "HRV readings",

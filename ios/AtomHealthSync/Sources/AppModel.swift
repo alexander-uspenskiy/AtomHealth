@@ -48,6 +48,10 @@ final class AppModel {
     private let store: JSONFileStateStore
     private let reader: HealthKitReader
     private let dashboardStore: DashboardStore
+    /// When rehab began; the Walking quality tiles compare with the walking just after it.
+    var rehabStart: Date? = UserDefaults.standard.object(forKey: "rehabStart") as? Date {
+        didSet { UserDefaults.standard.set(rehabStart, forKey: "rehabStart") }
+    }
     private let healthURL: URL
     let chatStore: ChatStore
     private let sink: RoutingSink
@@ -161,11 +165,12 @@ final class AppModel {
     static func sampleHealth() -> HealthSummary {
         let cal = Calendar.current
         let days = (0..<30).map { i -> HealthSummary.Day in
-            let back = 29 - i, d = cal.date(byAdding: .day, value: -back, to: Date()) ?? Date(), w = Double(i)
+            let back = 29 - i, f = Double(i) / 29, d = cal.date(byAdding: .day, value: -back, to: Date()) ?? Date(), w = Double(i)
             return .init(day: HealthMapping.dayKey(d), steps: back == 0 ? 6_240 : 7_000 + 3_500 * abs(sin(w * 0.9)),
                          activeKcal: back == 0 ? 310 : 350 + 220 * abs(cos(w * 0.7)), basalKcal: back == 0 ? 1_050 : 1_720,
                          exerciseMin: back == 0 ? 22 : 18 + 35 * abs(sin(w * 1.3)), restingHR: 58 + 4 * sin(w * 0.5) + (back == 0 ? 5 : 0),
-                         hrv: 52 + 9 * cos(w * 0.6) - (back == 0 ? 14 : 0), sleepH: back == 0 ? 6.4 : 6.8 + 1.1 * sin(w * 0.8))
+                         hrv: 52 + 9 * cos(w * 0.6) - (back == 0 ? 14 : 0), sleepH: back == 0 ? 6.4 : 6.8 + 1.1 * sin(w * 0.8),
+                         gait: ["asym": 13 - 7 * f + sin(w), "dsupport": 33 - 3 * f, "steplen": 54 + 9 * f, "speed": 4.1 + 0.9 * f, "steady": 60 + 8 * f])
         }
         let now = Date().timeIntervalSince1970
         return HealthSummary(days: days, vo2max: 43.6, workouts: [

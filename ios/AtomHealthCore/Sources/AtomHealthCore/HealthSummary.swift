@@ -7,12 +7,15 @@ public struct HealthSummary: Codable, Equatable, Sendable {
         public var day: String                     // "yyyy-MM-dd", the calendar's time zone
         public var steps: Double?, activeKcal: Double?, basalKcal: Double?, exerciseMin: Double?
         public var restingHR: Double?, hrv: Double?, sleepH: Double?
+        /// The day's walking and running quality, keyed by `Gait.Spec.key` (nil in summaries saved before gait was read).
+        public var gait: [String: Double]?
         public init(day: String, steps: Double? = nil, activeKcal: Double? = nil, basalKcal: Double? = nil, exerciseMin: Double? = nil,
-                    restingHR: Double? = nil, hrv: Double? = nil, sleepH: Double? = nil) {
+                    restingHR: Double? = nil, hrv: Double? = nil, sleepH: Double? = nil, gait: [String: Double]? = nil) {
             self.day = day; self.steps = steps; self.activeKcal = activeKcal; self.basalKcal = basalKcal
             self.exerciseMin = exerciseMin; self.restingHR = restingHR; self.hrv = hrv; self.sleepH = sleepH
+            self.gait = gait?.isEmpty == true ? nil : gait
         }
-        var hasData: Bool { [steps, activeKcal, basalKcal, exerciseMin, restingHR, hrv, sleepH].contains { $0 != nil } }
+        var hasData: Bool { [steps, activeKcal, basalKcal, exerciseMin, restingHR, hrv, sleepH].contains { $0 != nil } || gait != nil }
     }
 
     public struct Workout: Codable, Equatable, Sendable, Identifiable {
