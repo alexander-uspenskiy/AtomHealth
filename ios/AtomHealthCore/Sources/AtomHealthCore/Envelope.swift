@@ -40,7 +40,7 @@ public enum JSONValue: Codable, Equatable, Sendable {
 public enum EnvelopeType: String, Codable, Sendable {
     case weight, meal, dashboard
     case chatIn = "chat_in", chatOut = "chat_out"
-    case activityDay = "activity_day", nutritionDay = "nutrition_day", workout
+    case activityDay = "activity_day", nutritionDay = "nutrition_day", workout, gaitDay = "gait_day"
 }
 
 /// What goes inside the ciphertext. Mirrors `ENVELOPE_VERSION` handling in `sync.py`.

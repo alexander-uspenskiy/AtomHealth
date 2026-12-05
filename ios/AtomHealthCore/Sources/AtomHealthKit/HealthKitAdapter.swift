@@ -248,6 +248,13 @@ public final class HealthKitReader: @unchecked Sendable {
                 await enqueueIfChanged(c, key: "fp.activity.\(day)")
             }
         }
+        // walking and running quality keeps 90 days (rehab is judged over weeks); the same all-or-nothing rule applies
+        let gaitStart = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -89, to: end) ?? end)
+        if let gait = await gaitDaysOrNil(from: gaitStart, to: end) {
+            for day in gait.keys.sorted() {
+                await enqueueIfChanged(HealthMapping.gaitDayChange(day: day, values: gait[day] ?? [:]), key: "fp.gait.\(day)")
+            }
+        }
         if let kcal = await sums(HK.energy, HK.kcal, other: true), let prot = await sums(HK.protein, HK.g, other: true),
            let carb = await sums(HK.carbs, HK.g, other: true), let fat = await sums(HK.fat, HK.g, other: true),
            let fib = await sums(HK.fiber, HK.g, other: true) {
@@ -286,9 +293,15 @@ public final class HealthKitReader: @unchecked Sendable {
 
     /// Per day, the average of each walking/running metric Health holds (a metric with no data, or that cannot be read, is absent).
     func gaitDays(from start: Date, to end: Date) async -> [String: [String: Double]] {
+        await gaitDaysOrNil(from: start, to: end) ?? [:]
+    }
+
+    /// Nil when any metric's query failed (Health is locked): a day sent with some metrics missing would replace the Mac's full row.
+    func gaitDaysOrNil(from start: Date, to end: Date) async -> [String: [String: Double]]? {
         var out: [String: [String: Double]] = [:]
         for g in HK.gait {
-            for (day, v) in await daily(g.type, g.unit, .discreteAverage, from: start, to: end) { out[day, default: [:]][g.key] = v * g.scale }
+            guard let rows = await dailyOrNil(g.type, g.unit, .discreteAverage, from: start, to: end) else { return nil }
+            for (day, v) in rows { out[day, default: [:]][g.key] = v * g.scale }
         }
         return out
     }

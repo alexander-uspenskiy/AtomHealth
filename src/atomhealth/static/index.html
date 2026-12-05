@@ -120,6 +120,8 @@ tbody tr:hover { background:var(--surface2); } tr:last-child td { border-bottom:
 .kpi[data-z] { border-left:3px solid var(--kz); background:color-mix(in srgb,var(--kz) 7%,var(--surface)); }
 .kpi .l { display:flex; justify-content:space-between; align-items:center; gap:6px; }
 .kpi .l .chip { font-size:10.5px; padding:1px 7px; }
+.wq-rehab { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:13px; }
+.wq-rehab input { font:inherit; padding:5px 8px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); }
 .hrv-sum { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 12px; margin:4px 0 8px; }
 .hrv-sum b { font-size:28px; letter-spacing:-.02em; } .hrv-sum small { font-size:13px; color:var(--muted); font-weight:500; margin-left:3px; }
 .hrv-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:10px; margin:14px 0; }
@@ -324,6 +326,7 @@ td.items { white-space:normal; min-width:200px; color:var(--text2); font-size:13
     <button role="tab" data-tab="analysis" aria-selected="false">Body analysis</button>
     <button role="tab" data-tab="nutrition" aria-selected="false">Nutrition</button>
     <button role="tab" data-tab="activity" aria-selected="false">Activity</button>
+    <button role="tab" data-tab="walking" aria-selected="false">Walking quality</button>
     <button role="tab" data-tab="history" aria-selected="false">History</button>
     <button role="tab" data-tab="settings" aria-selected="false">Settings</button>
   </nav>
@@ -485,6 +488,28 @@ td.items { white-space:normal; min-width:200px; color:var(--text2); font-size:13
   </div>
 </section>
 
+<!-- ============ WALKING QUALITY ============ -->
+<section class="view" id="v-walking" hidden>
+  <div class="toolbar">
+    <div><h2 style="margin:0;font-size:18px">Walking quality</h2><div class="muted" id="wqSubTop"></div></div>
+    <div class="wq-rehab"><label for="wqStart">Rehab started</label><input id="wqStart" type="date"><button class="link" id="wqClear" hidden>Clear</button></div>
+  </div>
+  <div class="card empty" id="wqEmpty" hidden>No walking data yet. Pair the AtomHealth iPhone app, allow Health access for walking asymmetry, step length and speed, and open it once: walking and running quality appear here after the next sync. They are recorded while you carry your iPhone or wear your Apple Watch.</div>
+  <div id="wqMain">
+    <div class="kpis" id="wqKpis" style="margin-bottom:14px"></div>
+    <div class="card wide">
+      <div class="card-h"><div><h2>Trend</h2><p class="sub" id="wqSub"></p></div>
+        <div class="pills" id="wqRange"><button data-d="30" aria-pressed="true">30 days</button><button data-d="90" aria-pressed="false">90 days</button><button data-d="365" aria-pressed="false">1 year</button></div></div>
+      <div class="pills" id="wqChips" style="margin-bottom:8px"></div>
+      <div class="hrv-sum" id="wqSum"></div>
+      <div class="chart-box"><canvas id="cWq"></canvas></div>
+      <div class="hrv-stats" id="wqStats"></div>
+      <details class="hrv-info" id="wqInfo" open></details>
+    </div>
+    <p class="act-note">Measured by your iPhone and Apple Watch during steady walking. Apple reports asymmetry as one overall figure, not which leg is weaker, so compare it with yourself over weeks: falling asymmetry and double support, and rising step length, speed and steadiness mean your walking is improving. These are estimates, not a clinical gait test; share the trend with your physiotherapist.</p>
+  </div>
+</section>
+
 <!-- ============ HISTORY ============ -->
 <section class="view" id="v-history" hidden>
   <div class="cols hist-top">
@@ -583,7 +608,7 @@ const bmiKg = b => b * hM() * hM();
 function applyTheme(t) {
   if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   document.querySelectorAll('#theme button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
-  if (S) { renderCharts(); if (typeof renderActivity === 'function') { renderActivity(); renderActCard(); } if ($('md').open) renderMd(); }
+  if (S) { renderCharts(); if (typeof renderActivity === 'function') { renderActivity(); renderWalking(); renderActCard(); } if ($('md').open) renderMd(); }
 }
 let theme = 'auto'; try { theme = localStorage.getItem('theme') || 'auto'; } catch (e) {}
 document.querySelectorAll('#theme button').forEach(b => b.onclick = () => { try { localStorage.setItem('theme', b.dataset.t); } catch (e) {} applyTheme(b.dataset.t); });
@@ -599,6 +624,7 @@ function showTab(name) {
   if (name === 'trends') renderCharts();
   if (name === 'overview' && S) renderActCard();
   if (name === 'activity' && S) renderActivity();
+  if (name === 'walking' && S) renderWalking();
   if (name === 'settings' && typeof loadCfg === 'function') loadCfg(false);
 }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
@@ -636,7 +662,7 @@ async function send(url, init, what) {
   return null;
 }
 function renderAll() {
-  renderLive(S.live); renderActivity(); renderActCard(); renderKpis(); renderGauges(); renderGoal(); renderStats(); renderAnalysis(); renderNutrition(); renderHist(); renderMeals(); renderToday(); renderCoach(); fillSettings(); renderCharts();
+  renderLive(S.live); renderActivity(); renderWalking(); renderActCard(); renderKpis(); renderGauges(); renderGoal(); renderStats(); renderAnalysis(); renderNutrition(); renderHist(); renderMeals(); renderToday(); renderCoach(); fillSettings(); renderCharts();
   if ($('md').open) renderMd();
 }
 
@@ -930,7 +956,7 @@ NKEYS.forEach(k => $('n_' + k).onchange = async () => {
 });
 
 /* ---------------- activity (Apple Health) ---------------- */
-let actRange = 30, wkAll = false;
+let actRange = 30, wkAll = false, wqRange = 30, wqMetric = null;
 const A = () => S.activity || { days: [], workouts: [], today: '' };
 const hasAct = () => A().days.length || A().workouts.length;
 const dayKey = d => { const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
@@ -1211,13 +1237,19 @@ function mdSeries(m, n) {
     const by = new Map(); S.readings.forEach(r => { if (r[m.r] != null) by.set(dayKey(new Date(r.ts * 1000)), r[m.r]); });
     return { keys, vals: keys.map(k => by.has(k) ? by.get(k) : null) };
   }
-  const by = new Map(A().days.map(d => [d.day, d]));
+  const by = new Map((m.g ? G().days : A().days).map(d => [d.day, d]));
   return { keys, vals: keys.map(k => { const v = m.v(by.get(k) || { day: k }); return v == null ? null : v; }) };
 }
 function mdStatus(key, latest, base) {
   const m = MD[key];
   if (m.r) { const z = kpiZone(m.r, last()); return z ? `<span class="chip ${z.cls}">${z.label}</span>` : ''; }
   let w = null, c = '';
+  if (m.g) {
+    if (base == null) return '';
+    const rel = base ? (latest - base) / Math.abs(base) : 0, good = (latest - base) * m.better > 0;
+    w = Math.abs(rel) < .03 ? 'Steady' : good ? 'Improving' : 'Slipping'; c = w === 'Steady' ? 't2' : good ? 'pos' : 'neg';
+    return `<span class="${c}"><b style="font-size:14px">${w}</b> <small>vs ${m.baseLabel.toLowerCase()}</small></span>`;
+  }
   if (key === 'hrv' && base) { const r = latest / base; w = r >= 1.05 ? 'Above your baseline' : r >= .95 ? 'At your baseline' : r >= .8 ? 'Below your baseline' : 'Low: go easy today'; c = r >= .95 ? 'pos' : r >= .8 ? '' : 'neg'; }
   else if (key === 'hrv') w = 'No baseline yet';
   if (key === 'rhr' && base != null) { const df = latest - base; w = df <= 3 ? (df < -2 ? 'Well recovered' : 'Steady') : df <= 6 ? 'A little high' : 'Elevated'; c = df <= 3 ? 'pos' : df <= 6 ? '' : 'neg'; }
@@ -1341,7 +1373,63 @@ document.querySelectorAll('#actRange button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#actRange button').forEach(x => x.setAttribute('aria-pressed', x === b));
   renderActivity();
 });
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => S && (renderActivity(), renderActCard()));
+
+/* ---------------- walking quality: gait metrics from iPhone and Apple Watch ---------------- */
+const G = () => S.gait || { days: [], specs: [], updated: null };
+const rehabStart = () => localStorage.getItem('rehabStart') || '';
+// the walking just after the rehab start, else the week before the latest week: what "now" is compared with
+function gaitBase(key) {
+  const rows = G().days.filter(d => d[key] != null), recent = new Set(rows.slice(-7).map(d => d.day)), rs = rehabStart();
+  if (rs) { const a = rows.filter(d => d.day >= rs && !recent.has(d.day)).slice(0, 7).map(d => d[key]); if (a.length) return { v: mean(a), label: 'Rehab start' }; }
+  const b = rows.slice(0, Math.max(0, rows.length - 7)).slice(-7).map(d => d[key]);
+  return b.length ? { v: mean(b), label: 'The week before' } : null;
+}
+function gaitInit() {
+  G().specs.forEach(sp => {
+    const k = 'walk-' + sp.key, col = sp.running ? '--z3' : '--z1';
+    MD[k] = { g: true, better: sp.better, title: sp.title, unit: sp.unit, dp: sp.dp, v: d => d[sp.key], color: col,
+      src: 'Measured by iPhone and Apple Watch', base: () => { const b = gaitBase(sp.key); return b ? b.v : null; },
+      get baseLabel() { const b = gaitBase(sp.key); return b ? b.label : 'Baseline'; } };
+    MD_INFO[k] = { what: sp.title.toLowerCase(),
+      about: [`${sp.title} is measured by your iPhone and Apple Watch as you walk or run: ${sp.about}. Each dot is the average of one day.`,
+        'The dashed baseline is where you were at the start of rehab (set the date on the Walking quality tab) or, without a start date, the week before your latest week.'],
+      matters: [sp.better < 0 ? 'Lower is better: a falling line means your movement is getting more even and efficient.' : 'Higher is better: a rising line means your movement is getting stronger and more confident.',
+        'Judge the trend over weeks, not single days: tired legs, shoes, slopes and where the phone is carried all move a day\'s number.',
+        'Apple\'s estimates are for steady walking and are not a clinical gait analysis.',
+        'Share the per-week trend with your physiotherapist: it shows whether rehab is working.'] };
+  });
+}
+function renderWalking() {
+  gaitInit();
+  const g = G(), specs = g.specs.filter(sp => g.days.some(d => d[sp.key] != null)), empty = !specs.length;
+  $('wqEmpty').hidden = !empty; $('wqMain').hidden = empty;
+  $('wqSubTop').textContent = empty ? '' : 'Synced from Apple Health' + (g.updated ? ' · updated ' + ago(g.updated) : '');
+  $('wqStart').value = rehabStart(); $('wqClear').hidden = !rehabStart();
+  if (empty) return;
+  $('wqKpis').innerHTML = specs.map(sp => {
+    const rows = g.days.filter(d => d[sp.key] != null), cur = mean(rows.slice(-7).map(d => d[sp.key])), b = gaitBase(sp.key);
+    let word = 'latest', cls = 't2', det = '7-day average';
+    if (b) { const dv = cur - b.v, rel = b.v ? Math.abs(dv) / Math.abs(b.v) : 0, good = dv * sp.better > 0;
+      word = rel < .03 ? 'steady' : good ? 'improving' : 'slipping'; cls = word === 'steady' ? 't2' : good ? 'pos' : 'neg';
+      det = `${sgn(dv, sp.dp)} ${sp.unit} vs ${b.label.toLowerCase()}`; }
+    let band = '';
+    if (sp.ok != null) { const ok = sp.better > 0 ? cur >= sp.ok : cur <= sp.ok, fair = sp.better > 0 ? cur >= sp.warn : cur <= sp.warn;
+      band = `<span class="chip ${ok ? 'z2' : fair ? 'z4' : 'z6'}">${ok ? 'typical' : fair ? 'fair' : 'check'}</span>`; }
+    return `<div class="kpi"${goAttr('walk-' + sp.key)}><div class="l">${esc(sp.title)}${band}${goI}</div><div class="v">${sp.dp ? fmt(cur, sp.dp) : int(cur)}<small>${esc(sp.unit)}</small></div><div class="d ${cls}">${word} · ${det}</div></div>`;
+  }).join('');
+  if (!wqMetric || !specs.some(sp => sp.key === wqMetric)) wqMetric = specs[0].key;
+  $('wqChips').innerHTML = specs.map(sp => `<button data-m="${sp.key}" aria-pressed="${sp.key === wqMetric}">${esc(sp.title)}</button>`).join('');
+  $('wqChips').querySelectorAll('button').forEach(b => b.onclick = () => { wqMetric = b.dataset.m; renderWalking(); });
+  if ($('v-walking').hidden) return;   // charts need a visible canvas
+  const key = 'walk-' + wqMetric;
+  $('wqInfo').innerHTML = mdInfoHtml(key, renderDetail(key, wqRange, { sub: 'wqSub', sum: 'wqSum', chart: 'cWq', stats: 'wqStats' }));
+}
+$('wqStart').onchange = e => { if (e.target.value) localStorage.setItem('rehabStart', e.target.value); else localStorage.removeItem('rehabStart'); renderWalking(); };
+$('wqClear').onclick = () => { localStorage.removeItem('rehabStart'); renderWalking(); };
+document.querySelectorAll('#wqRange button').forEach(b => b.onclick = () => {
+  wqRange = +b.dataset.d; document.querySelectorAll('#wqRange button').forEach(x => x.setAttribute('aria-pressed', x === b)); renderWalking();
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => S && (renderActivity(), renderWalking(), renderActCard()));
 
 /* ---------------- history ---------------- */
 const PAGE = 10, PG = { hist: 0, meals: 0 };

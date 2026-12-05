@@ -7,17 +7,20 @@ iPhone app) are merged with last-writer-wins on a per-entity version and de-dupl
 existing readings. Applying inbound changes never re-queues them (the `applying` flag).
 
 Envelope (plaintext, before the relay encrypts it):
-    {"v": 1, "type": "weight|meal|activity_day|nutrition_day|workout", "op": "upsert|delete",
+    {"v": 1, "type": "weight|meal|activity_day|nutrition_day|workout|gait_day", "op": "upsert|delete",
      "id": "<stable entity id>", "version": <int, ms-scale, strictly increasing per entity>,
      "updated_at": <unix seconds>, "data": {...}}
 """
+import json
 import re
 import time
 from contextlib import contextmanager
 
+from . import gait
+
 ENVELOPE_VERSION = 1
 OUTBOUND_TYPES = ("weight", "meal")
-INBOUND_TYPES = ("weight", "activity_day", "nutrition_day", "workout")
+INBOUND_TYPES = ("weight", "activity_day", "nutrition_day", "workout", "gait_day")
 DEDUPE_SECONDS = 120   # same weigh-in seen twice (e.g. scale app also wrote it to Health)
 DEDUPE_KG = 0.1
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -44,6 +47,8 @@ CREATE TABLE IF NOT EXISTS activity_days(
 -- Kept apart from `meals` so it can never double-count with Telegram/photo meals.
 CREATE TABLE IF NOT EXISTS nutrition_days(
   day TEXT PRIMARY KEY, kcal REAL, protein_g REAL, carbs_g REAL, fat_g REAL, fiber_g REAL, updated_at INTEGER NOT NULL);
+-- walking/running quality per day (JSON of gait.SPECS keys), measured by iPhone and Apple Watch
+CREATE TABLE IF NOT EXISTS gait_days(day TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workouts(
   sync_id TEXT PRIMARY KEY, start_ts INTEGER NOT NULL, end_ts INTEGER, type TEXT, kcal REAL, distance_m REAL,
   updated_at INTEGER NOT NULL);
@@ -286,6 +291,15 @@ def apply_envelope(db, env):
                        "ON CONFLICT(day) DO UPDATE SET kcal=excluded.kcal, protein_g=excluded.protein_g,"
                        " carbs_g=excluded.carbs_g, fat_g=excluded.fat_g, fiber_g=excluded.fiber_g, updated_at=excluded.updated_at",
                        (day,) + tuple(_num(d.get(k), 0, 50000, k, False) for k in ("kcal", "protein_g", "carbs_g", "fat_g", "fiber_g")) + (now,))
+        elif type_ == "gait_day":
+            day = _day(d.get("day"))
+            try:
+                vals = gait.clean(d.get("values"))
+            except ValueError as e:
+                raise Invalid(str(e))
+            db.execute("INSERT INTO gait_days(day,data,updated_at) VALUES(?,?,?) "
+                       "ON CONFLICT(day) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at",
+                       (day, json.dumps(vals, sort_keys=True), now))
         elif type_ == "workout":
             start = int(_num(d.get("start_ts"), 946684800, now + 86400, "start_ts"))
             end = d.get("end_ts")
@@ -300,8 +314,8 @@ def apply_envelope(db, env):
         if type_ == "weight":
             if db.execute("DELETE FROM sync_links WHERE type='weight' AND sync_id=?", (sid,)).rowcount == 0:
                 db.execute("DELETE FROM readings WHERE sync_id=? AND source='applehealth'", (sid,))
-        elif type_ in ("activity_day", "nutrition_day"):
-            table = "activity_days" if type_ == "activity_day" else "nutrition_days"
+        elif type_ in ("activity_day", "nutrition_day", "gait_day"):
+            table = {"activity_day": "activity_days", "nutrition_day": "nutrition_days", "gait_day": "gait_days"}[type_]
             if sid.startswith("day:") and _DAY_RE.match(sid[4:]):
                 db.execute(f"DELETE FROM {table} WHERE day=?", (sid[4:],))
         elif type_ == "workout":
@@ -355,7 +369,7 @@ def status(db):
     return {
         "outbox_total": q("SELECT COUNT(*) FROM sync_outbox"), "outbox_max_seq": outbox_max(db),
         "activity_days": q("SELECT COUNT(*) FROM activity_days"), "nutrition_days": q("SELECT COUNT(*) FROM nutrition_days"),
-        "workouts": q("SELECT COUNT(*) FROM workouts"),
+        "workouts": q("SELECT COUNT(*) FROM workouts"), "gait_days": q("SELECT COUNT(*) FROM gait_days"),
         "applehealth_readings": q("SELECT COUNT(*) FROM readings WHERE source='applehealth'"),
         "merged_readings": q("SELECT COUNT(*) FROM sync_links"),
         "recent": [dict(r) for r in db.execute("SELECT ts,direction,type,count,status,detail FROM sync_log ORDER BY id DESC LIMIT 20")],

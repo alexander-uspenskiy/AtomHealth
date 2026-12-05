@@ -58,3 +58,15 @@ import Testing
         #expect(a.word == "slipping")
     }
 }
+
+@Suite struct GaitSyncTests {
+    @Test func gaitDayEnvelopeCarriesTheDayAndRoundedValues() throws {
+        let c = HealthMapping.gaitDayChange(day: "2026-11-13", values: ["asym": 6.54321, "speed": 4.8])
+        #expect(c.type == .gaitDay && c.id == "day:2026-11-13" && c.op == .upsert)
+        let data = try #require(c.data)
+        #expect(data["day"]?.stringValue == "2026-11-13")
+        #expect(EnvelopeType.gaitDay.rawValue == "gait_day")
+        guard case let .object(v)? = data["values"] else { Issue.record("values missing"); return }
+        #expect(v["asym"]?.doubleValue == 6.543 && v["speed"]?.doubleValue == 4.8)
+    }
+}
